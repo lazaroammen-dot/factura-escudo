@@ -4,15 +4,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { createRequire } from 'node:module';
+import { metric } from '@vercel/functions';
 
 const require = createRequire(import.meta.url);
-const pdfParse = require('pdf-parse');
+const pdfParse = require('pdf-parse/lib/pdf-parse.js');
 
+const IS_VERCEL = Boolean(process.env.VERCEL);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = IS_VERCEL ? '/tmp/factura-escudo-data' : path.join(__dirname, 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const DIST_DIR = path.join(__dirname, 'dist');
+
+function emitMetric(name, value, tags) {
+  try {
+    metric(name, value, tags);
+  } catch {
+    // No-op fuera de Vercel Functions o si el entorno no soporta métricas
+  }
+}
 
 const DEFAULT_PARTNER_SETTINGS = {
   partnerName: 'Cliente Partner Backoffice (Energía + Telefonía)',
@@ -428,6 +438,12 @@ function parseInvoiceText(text, fileName) {
 
 const app = express();
 app.use(express.json({ limit: '5mb' }));
+app.use((req, _res, next) => {
+  if (IS_VERCEL && !req.url.startsWith('/api')) {
+    req.url = `/api${req.url.startsWith('/') ? '' : '/'}${req.url}`;
+  }
+  next();
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -496,6 +512,8 @@ app.get('/api/pvpc-today', (_req, res) => {
 });
 
 app.post('/api/audit/pdf', upload.single('file'), async (req, res) => {
+  const startedAt = performance.now();
+  let outcome = 'error';
   try {
     if (!req.file) {
       res.status(400).json({ error: 'No se ha recibido ningún archivo' });
@@ -512,6 +530,11 @@ app.post('/api/audit/pdf', upload.single('file'), async (req, res) => {
     if (!isPdf) {
       input.source = 'image_ocr';
     }
+    outcome = 'success';
+    emitMetric('audit.pdf_processed', 1, {
+      outcome: 'success',
+      supply_type: input.supplyType,
+    });
     const safeSnippet = text.slice(0, 320).replace(/\d{8}[A-Z]/gi, '[DNI-OCULTO]').replace(/ES\d{2}[\s\d]{16,24}/gi, '[IBAN-OCULTO]');
     res.json({
       input,
@@ -519,7 +542,10 @@ app.post('/api/audit/pdf', upload.single('file'), async (req, res) => {
       extractor: isPdf ? 'pdf_text_parser' : 'image_fallback_editable',
     });
   } catch (err) {
+    emitMetric('audit.pdf_processed', 1, { outcome: 'error' });
     res.status(500).json({ error: err instanceof Error ? err.message : 'Error leyendo factura' });
+  } finally {
+    emitMetric('audit.pdf_duration_ms', Math.round(performance.now() - startedAt), { outcome });
   }
 });
 
@@ -588,6 +614,11 @@ app.post('/api/expedientes', (req, res) => {
 
   store.expedientes.unshift(newExp);
   writeStore(store);
+  emitMetric('expedientes.created', 1, {
+    client_type: newExp.clientType,
+    supply_type: newExp.supplyType,
+    source_channel: newExp.sourceChannel,
+  });
   res.status(201).json(newExp);
 });
 
@@ -789,6 +820,9 @@ app.post('/api/reconcile-settlement', (req, res) => {
     }
   }
 
+  emitMetric('settlement.reconciled', 1, { outcome: 'success' });
+  emitMetric('settlement.rows_count', items.length);
+
   res.json({
     summary: {
       exactCount,
@@ -871,6 +905,10 @@ app.post('/api/b2b-invoices', (req, res) => {
   };
   store.b2bInvoices.unshift(record);
   writeStore(store);
+  emitMetric('b2b.invoice_recorded', 1, {
+    supply_type: record.supplyType,
+    tax_name: record.taxName,
+  });
   res.status(201).json(record);
 });
 
@@ -902,8 +940,8 @@ app.put('/api/partner-settings', (req, res) => {
   res.json(store.partnerSettings);
 });
 
-// Estáticos en producción / vista previa unificada
-if (fs.existsSync(DIST_DIR)) {
+// Estáticos en producción / vista previa unificada local
+if (!IS_VERCEL && fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   // Fallback SPA compatible con Express 5
   app.use((req, res, next) => {
@@ -915,9 +953,13 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-const port = Number(process.env.PORT || 8080);
-const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
-app.listen(port, host, () => {
-  ensureStore();
-  console.log(`FacturaEscudo activo en http://localhost:${port}`);
-});
+if (!IS_VERCEL) {
+  const port = Number(process.env.PORT || 8080);
+  const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+  app.listen(port, host, () => {
+    ensureStore();
+    console.log(`FacturaEscudo activo en http://localhost:${port}`);
+  });
+}
+
+export default app;
