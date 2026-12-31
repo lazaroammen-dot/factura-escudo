@@ -1,0 +1,620 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  FileUp,
+  MessageCircle,
+  QrCode,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { BRAND_CONFIG, buildWhatsAppLink } from '../config/brand';
+import { SAMPLE_INVOICES } from '../data/spanishMarketSeed';
+import { api } from '../lib/api';
+import { DEMO_CNMC_QR_URL, decodeQrFromImageFile, parseCnmcQrUrl } from '../lib/cnmcQrParser';
+import { runForensicAudit } from '../lib/forensicEngine';
+import {
+  AnyTariff,
+  AuditInput,
+  AuditRecommendation,
+  AuditResult,
+  B2BInvoiceRecord,
+  Expediente,
+} from '../types/domain';
+
+interface AuditorViewProps {
+  tariffs: AnyTariff[];
+  honestyThreshold: number;
+  partnerSplitPercent: number;
+  whatsappNumber: string;
+  activeRefCode?: string | null;
+  initialSampleId?: string | null;
+  onConsumeInitialSample: () => void;
+  onExpedienteCreated: (exp: Expediente) => void;
+  onB2BInvoiceAdded: (inv: B2BInvoiceRecord) => void;
+  onNotify: (msg: string) => void;
+}
+
+export const AuditorView: React.FC<AuditorViewProps> = ({
+  tariffs,
+  honestyThreshold,
+  partnerSplitPercent,
+  whatsappNumber,
+  activeRefCode,
+  initialSampleId,
+  onConsumeInitialSample,
+  onExpedienteCreated,
+  onB2BInvoiceAdded,
+  onNotify,
+}) => {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [qrInput, setQrInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [result, setResult] = useState<AuditResult | null>(null);
+  const [selectedRec, setSelectedRec] = useState<AuditRecommendation | null>(null);
+
+  // Campos de cierre (solo tras ver el diagnóstico Zero-Gate)
+  const [clientName, setClientName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [siteNameB2B, setSiteNameB2B] = useState('Sede Principal');
+  const [rgpdAudit, setRgpdAudit] = useState(true);
+  const [rgpdGuardian, setRgpdGuardian] = useState(true);
+  const [rgpdComms, setRgpdComms] = useState(false);
+  const [savingExp, setSavingExp] = useState(false);
+
+  const runAnalysis = (input: AuditInput) => {
+    setErrorMsg(null);
+    const audit = runForensicAudit(input, tariffs, honestyThreshold);
+    setResult(audit);
+    setSelectedRec(audit.recommendations[0] || null);
+  };
+
+  useEffect(() => {
+    if (initialSampleId) {
+      const sample = SAMPLE_INVOICES.find((s) => s.id === initialSampleId);
+      if (sample) {
+        runAnalysis(sample.input);
+        setClientName(sample.input.segment === 'empresa' ? 'Restaurante Ejemplo SL' : '');
+      }
+      onConsumeInitialSample();
+    }
+  }, [initialSampleId]);
+
+  const handleFileProcess = async (file: File) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      // 1) Si es imagen, primero intentamos decodificar QR CNMC localmente (0 coste, precisión exacta)
+      if (file.type.startsWith('image/')) {
+        const qrText = await decodeQrFromImageFile(file);
+        if (qrText) {
+          const parsedQr = parseCnmcQrUrl(qrText);
+          if (parsedQr) {
+            runAnalysis(parsedQr);
+            onNotify('QR oficial CNMC leído directamente en tu navegador.');
+            return;
+          }
+        }
+      }
+      // 2) Fallback: enviar al analizador de texto PDF del servidor
+      const res = await api.parsePdfInvoice(file);
+      runAnalysis(res.input);
+      onNotify(`Factura «${file.name}» analizada correctamente.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos leer el archivo. Prueba pegando el QR o un caso ejemplo.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQrParse = (raw: string) => {
+    const parsed = parseCnmcQrUrl(raw);
+    if (!parsed) {
+      setErrorMsg('Ese enlace no parece contener parámetros de un QR oficial CNMC (cups, pP1, cfP1...). Prueba con el ejemplo.');
+      return;
+    }
+    runAnalysis(parsed);
+    onNotify('Datos del código QR CNMC extraídos con precisión exacta.');
+  };
+
+  const handleSendToB2B = async () => {
+    if (!result) return;
+    const isGas = result.input.supplyType === 'gas';
+    const isTel = result.input.supplyType === 'teleco';
+    const taxRate = isTel
+      ? result.taxInfo.telecomTaxRate
+      : isGas
+        ? result.taxInfo.gasTaxRate
+        : result.input.segment === 'empresa'
+          ? result.taxInfo.businessElectricityTaxRate
+          : result.taxInfo.electricityTaxRate;
+
+    const total = result.input.currentTotalEurPeriod;
+    const baseAndIee = total / (1 + taxRate);
+    const iee = !isGas && !isTel ? baseAndIee * (result.taxInfo.ieeRate / (1 + result.taxInfo.ieeRate)) : 0;
+    const base = baseAndIee - iee;
+    const taxAmount = total - baseAndIee;
+
+    try {
+      const created = await api.createB2BInvoice({
+        period: new Date().toISOString().slice(0, 7),
+        siteName: siteNameB2B || 'Sede Principal',
+        supplyType: isGas ? 'gas' : isTel ? 'teleco' : 'luz',
+        pgcAccount: isGas ? '628.1' : isTel ? '629.4' : '628.0',
+        pgcLabel: isGas
+          ? 'Gas natural / calefacción'
+          : isTel
+            ? 'Telecomunicaciones e Internet'
+            : 'Suministro eléctrico',
+        provider: result.input.provider,
+        cupsOrRef: result.input.cups || 'Pendiente',
+        postalCode: result.taxInfo.postalCode,
+        taxName: result.taxInfo.taxName,
+        taxRatePercent: Math.round(taxRate * 100),
+        baseImponible: Number(base.toFixed(2)),
+        ieeOrSpecialTax: Number(iee.toFixed(2)),
+        taxAmount: Number(taxAmount.toFixed(2)),
+        totalEur: Number(total.toFixed(2)),
+        consumptionSummary: isTel
+          ? `${result.input.currentFiberMbps || 600} Mb · ${result.input.currentMobileLines || 1} línea(s)`
+          : isGas
+            ? `${result.input.gasKwhPeriod || 600} kWh · ${result.input.gasToll || 'RL.2'}`
+            : `${(result.input.kwhP1 || 0) + (result.input.kwhP2 || 0) + (result.input.kwhP3 || 0)} kWh · ${result.input.powerP1Kw || 4.6} kW`,
+        status: result.findings.some((f) => f.severity === 'critical') ? 'alerta_sobrecoste' : 'verificada',
+      });
+      onB2BInvoiceAdded(created);
+      onNotify('Factura añadida al Panel B2B Pre-Contabilizado.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error guardando en módulo contable');
+    }
+  };
+
+  const handleSaveExpediente = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!result || !selectedRec) return;
+    if (!rgpdAudit) {
+      setErrorMsg('Debes aceptar el consentimiento básico de estudio precontractual.');
+      return;
+    }
+    if (!clientName.trim() || !contactPhone.trim()) {
+      setErrorMsg('Introduce al menos tu nombre y teléfono/WhatsApp para tramitar o guardar el expediente.');
+      return;
+    }
+    setSavingExp(true);
+    setErrorMsg(null);
+    try {
+      const created = await api.createExpediente({
+        clientName: clientName.trim(),
+        clientType: result.input.segment,
+        contactPhone: contactPhone.trim(),
+        contactEmail: contactEmail.trim() || undefined,
+        postalCode: result.taxInfo.postalCode,
+        supplyType: result.input.supplyType,
+        cupsOrLine: result.input.cups || 'Pendiente',
+        currentProvider: result.input.provider,
+        targetProvider: selectedRec.provider,
+        targetTariffName: selectedRec.name,
+        estimatedAnnualSavingEur: Math.max(0, selectedRec.estimatedAnnualSavingEur),
+        status: 'lead',
+        grossCommissionEur: selectedRec.estimatedChannelCommissionEur,
+        partnerSplitPercent,
+        clawbackMonths: selectedRec.clawbackMonths,
+        rgpdAuditConsent: rgpdAudit,
+        rgpdGuardianConsent: rgpdGuardian,
+        rgpdCommsConsent: rgpdComms,
+        sourceChannel: 'web_auditor',
+        collaboratorCode: activeRefCode || undefined,
+        notes: result.vampireAnnualCostEur > 0
+          ? `Revisar cancelación de servicio vampiro (${result.vampireAnnualCostEur.toFixed(0)} €/año).`
+          : `Auditoría ${result.id} (${result.input.source}).`,
+      });
+      onExpedienteCreated(created);
+      onNotify(`Expediente ${created.id} creado y listo en el Panel Partner.`);
+      setClientName('');
+      setContactPhone('');
+      setContactEmail('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar el expediente');
+    } finally {
+      setSavingExp(false);
+    }
+  };
+
+  const whatsappAuditText = result
+    ? `Hola ${BRAND_CONFIG.name}, he auditado mi factura (${result.input.supplyType}, CP ${result.taxInfo.postalCode}, CUPS ${result.input.cups || 's/d'}). Gasto anual est.: ${result.normalizedAnnualCurrentEur.toFixed(0)} €. Mejor opción: ${selectedRec?.provider || 'n/d'} (${selectedRec?.estimatedAnnualSavingEur.toFixed(0) || 0} €/año ahorro). ¿Lo revisamos?`
+    : '';
+
+  return (
+    <div className="container section">
+      <div className="section-header">
+        <div>
+          <span className="section-eyebrow">Auditoría Zero-Gate</span>
+          <h1>Diagnóstico forense de tu factura sin registro previo</h1>
+          <p className="section-lead">
+            Sube tu PDF o foto, escanea el código QR oficial de la CNMC (facturas 2.0TD) o carga uno de los 4 casos
+            reales para comprobar cómo detectamos sobrecostes, servicios «vampiro», energía reactiva y Bono Social.
+          </p>
+        </div>
+      </div>
+
+      {/* ENTRADA: SUBIDA + QR + 4 CASOS DE PRUEBA */}
+      <div className="grid-2" style={{ marginBottom: 26 }}>
+        <div className="card stack-md">
+          <div
+            id="auditor-dropzone"
+            className={`dropzone ${dragging ? 'dragging' : ''}`}
+            onClick={() => fileRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              const f = e.dataTransfer.files?.[0];
+              if (f) void handleFileProcess(f);
+            }}
+          >
+            <input
+              ref={fileRef}
+              id="auditor-file-input"
+              type="file"
+              accept=".pdf,image/*"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleFileProcess(f);
+              }}
+            />
+            <FileUp size={32} className="text-emerald" style={{ marginBottom: 10 }} />
+            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF o imagen)'}</h3>
+            <p className="text-muted" style={{ marginTop: 6 }}>
+              Si tu foto incluye el QR oficial CNMC se decodifica localmente al instante. No leemos DNI ni IBAN.
+            </p>
+          </div>
+
+          <div className="stack-sm">
+            <label htmlFor="qr-url-input" className="text-secondary fw-bold" style={{ fontSize: '0.84rem' }}>
+              <QrCode size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              ¿Tienes la URL del QR oficial CNMC? Pégala aquí
+            </label>
+            <div className="row-wrap">
+              <input
+                id="qr-url-input"
+                className="input mono"
+                style={{ flex: 1, minWidth: 200 }}
+                placeholder="https://comparador.cnmc.gob.es/facturaluz/..."
+                value={qrInput}
+                onChange={(e) => setQrInput(e.target.value)}
+              />
+              <button
+                id="qr-parse-btn"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => handleQrParse(qrInput)}
+              >
+                Analizar QR
+              </button>
+              <button
+                id="qr-demo-btn"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setQrInput(DEMO_CNMC_QR_URL);
+                  handleQrParse(DEMO_CNMC_QR_URL);
+                }}
+              >
+                Probar QR ejemplo
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="card stack-md">
+          <div>
+            <h3>Prueba al instante con 4 facturas reales de ejemplo</h3>
+            <p className="text-muted" style={{ marginTop: 4 }}>
+              Explora cómo responde el motor en hogares, Bono Social, hostelería 3.0TD y telefonía.
+            </p>
+          </div>
+          <div className="stack-sm">
+            {SAMPLE_INVOICES.map((sample) => (
+              <button
+                key={sample.id}
+                id={`sample-btn-${sample.id}`}
+                type="button"
+                className="card-stone"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  padding: '13px 15px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+                onClick={() => runAnalysis(sample.input)}
+              >
+                <div>
+                  <div className="row-wrap" style={{ gap: 7, marginBottom: 3 }}>
+                    <span className="tag tag-neutral">{sample.shortTag}</span>
+                    <span className="fw-bold" style={{ fontSize: '0.9rem' }}>{sample.label}</span>
+                  </div>
+                  <div className="text-muted" style={{ fontSize: '0.8rem' }}>{sample.description}</div>
+                </div>
+                <Sparkles size={16} className="text-emerald" style={{ flexShrink: 0 }} />
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="finding-row critical" style={{ marginBottom: 22 }}>
+          <div className="row-wrap">
+            <AlertTriangle size={18} />
+            <span>{errorMsg}</span>
+          </div>
+        </div>
+      )}
+
+      {/* RESULTADO ZERO-GATE */}
+      {result && (
+        <div className="stack-lg">
+          {/* Banner Honestidad */}
+          <div
+            className={`finding-row ${
+              result.honestAdvice === 'CAMBIAR' ? 'warning' : 'ok'
+            }`}
+            style={{ padding: 20 }}
+          >
+            <div className="stack-sm">
+              <div className="row-wrap">
+                {result.honestAdvice === 'CAMBIAR' ? (
+                  <AlertTriangle size={20} className="text-terracotta" />
+                ) : (
+                  <ShieldCheck size={20} className="text-emerald" />
+                )}
+                <h2 style={{ fontSize: '1.25rem' }}>
+                  {result.honestAdvice === 'NO_CAMBIAR_BONO_SOCIAL'
+                    ? 'Escudo Bono Social: nuestra recomendación es NO cambiar'
+                    : result.honestAdvice === 'NO_CAMBIAR_YA_OPTIMO'
+                      ? 'Ya tienes una tarifa muy competitiva: NO te recomendamos cambiar'
+                      : `Ahorro potencial detectado: hasta ${result.bestAnnualSavingEur.toFixed(0)} €/año`}
+                </h2>
+              </div>
+              <p className="text-secondary">{result.honestReason}</p>
+              <span className="text-muted">{result.extractedNotice}</span>
+            </div>
+            <div className="tag tag-neutral" style={{ flexShrink: 0 }}>
+              {result.taxInfo.province} · {result.taxInfo.taxName}
+            </div>
+          </div>
+
+          {/* KPIs */}
+          <div className="grid-4">
+            <div className="card">
+              <div className="kpi-label">Gasto anual actual</div>
+              <div className="kpi-value">{result.normalizedAnnualCurrentEur.toFixed(0)} €</div>
+              <div className="kpi-sub">{result.normalizedMonthlyCurrentEur.toFixed(2)} €/mes normalizado</div>
+            </div>
+            <div className="card">
+              <div className="kpi-label">Mejor opción mercado</div>
+              <div className="kpi-value text-emerald">{result.bestAnnualOfferEur.toFixed(0)} €</div>
+              <div className="kpi-sub">{(result.bestAnnualOfferEur / 12).toFixed(2)} €/mes estimado</div>
+            </div>
+            <div className="card">
+              <div className="kpi-label">Servicios vampiro / extras</div>
+              <div className="kpi-value text-terracotta">
+                {(result.vampireAnnualCostEur + result.reactiveAnnualPenaltyEur).toFixed(0)} €
+              </div>
+              <div className="kpi-sub">Sobrecoste anual evitable</div>
+            </div>
+            <div className="card">
+              <div className="kpi-label">CUPS / Referencia</div>
+              <div className="mono fw-bold" style={{ marginTop: 8, wordBreak: 'break-all' }}>
+                {result.input.cups || 'Sin CUPS'}
+              </div>
+              <div className="kpi-sub">
+                {result.input.supplyType.toUpperCase()} · {result.input.billingDays} días
+              </div>
+            </div>
+          </div>
+
+          {/* Hallazgos forenses */}
+          <div className="card stack-md">
+            <h3>Radiografía de sobrecostes detectados</h3>
+            <div className="stack-sm">
+              {result.findings.map((f) => (
+                <div key={f.id} className={`finding-row ${f.severity}`}>
+                  <div>
+                    <div className="fw-bold">{f.title}</div>
+                    <p className="text-secondary" style={{ marginTop: 3, fontSize: '0.86rem' }}>
+                      {f.description}
+                    </p>
+                  </div>
+                  {f.estimatedAnnualImpactEur > 0 && (
+                    <span className="tag tag-terracotta tabular" style={{ flexShrink: 0 }}>
+                      {f.estimatedAnnualImpactEur.toFixed(0)} €/año
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Ranking recomendado */}
+          <div className="card stack-md">
+            <div className="row-between">
+              <h3>Ranking transparente según tu consumo real</h3>
+              <span className="text-muted">Ordenado por coste anual total con impuestos</span>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Elegir</th>
+                    <th>Compañía y tarifa</th>
+                    <th>Condición</th>
+                    <th>Estimado / mes</th>
+                    <th>Estimado / año</th>
+                    <th>Ahorro anual</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.recommendations.map((rec) => {
+                    const isSel = selectedRec?.tariffId === rec.tariffId;
+                    return (
+                      <tr key={rec.tariffId}>
+                        <td>
+                          <input
+                            type="radio"
+                            name="selected-rec"
+                            checked={isSel}
+                            onChange={() => setSelectedRec(rec)}
+                            aria-label={`Seleccionar ${rec.provider} ${rec.name}`}
+                          />
+                        </td>
+                        <td>
+                          <div className="fw-bold">{rec.provider}</div>
+                          <div className="text-muted">{rec.name}</div>
+                        </td>
+                        <td>
+                          <span className={`tag ${rec.isReferenceNoCommission ? 'tag-emerald' : 'tag-neutral'}`}>
+                            {rec.isReferenceNoCommission ? 'Referencia sin comisión' : rec.badge}
+                          </span>
+                        </td>
+                        <td className="tabular fw-bold">{rec.estimatedMonthlyCostEur.toFixed(2)} €</td>
+                        <td className="tabular">{rec.estimatedAnnualCostEur.toFixed(0)} €</td>
+                        <td className="tabular">
+                          <span className={rec.estimatedAnnualSavingEur >= honestyThreshold ? 'text-emerald fw-bold' : 'text-muted'}>
+                            {rec.estimatedAnnualSavingEur > 0 ? `+${rec.estimatedAnnualSavingEur.toFixed(0)} €` : '0 €'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bloque de acción posterior: WhatsApp + Registrar Expediente + Volcar a B2B */}
+          <div className="grid-2">
+            <form className="card stack-md" onSubmit={handleSaveExpediente}>
+              <div>
+                <span className="section-eyebrow">Paso opcional · Tramitación o Guardián</span>
+                <h3>Guardar y derivar expediente al Panel Partner</h3>
+                <p className="text-muted" style={{ marginTop: 4 }}>
+                  Solo si deseas que tramitemos el cambio o te avisemos antes del próximo vencimiento.
+                </p>
+              </div>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="aud-client-name">Nombre o empresa *</label>
+                  <input
+                    id="aud-client-name"
+                    className="input"
+                    value={clientName}
+                    onChange={(e) => setClientName(e.target.value)}
+                    placeholder="Ej. Laura García / Café Sol SL"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="aud-client-phone">Teléfono / WhatsApp *</label>
+                  <input
+                    id="aud-client-phone"
+                    className="input"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="Ej. 600 123 456"
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label htmlFor="aud-client-email">Email (opcional, para enviarte informe PDF)</label>
+                <input
+                  id="aud-client-email"
+                  type="email"
+                  className="input"
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="cliente@dominio.es"
+                />
+              </div>
+
+              <div className="stack-sm">
+                <label className="checkbox-line">
+                  <input type="checkbox" checked={rgpdAudit} onChange={(e) => setRgpdAudit(e.target.checked)} />
+                  <span>Acepto el tratamiento de estos datos únicamente para gestionar el estudio solicitado (RGPD).</span>
+                </label>
+                <label className="checkbox-line">
+                  <input type="checkbox" checked={rgpdGuardian} onChange={(e) => setRgpdGuardian(e.target.checked)} />
+                  <span>Guardián de renovaciones: avisadme 45 días antes del vencimiento si aparece una tarifa mejor.</span>
+                </label>
+                <label className="checkbox-line">
+                  <input type="checkbox" checked={rgpdComms} onChange={(e) => setRgpdComms(e.target.checked)} />
+                  <span>Acepto recibir alertas informativas por email o WhatsApp (revocable en 1 clic).</span>
+                </label>
+              </div>
+
+              <button id="aud-save-expediente" type="submit" className="btn btn-primary" disabled={savingExp}>
+                <CheckCircle2 size={17} />
+                {savingExp ? 'Registrando...' : 'Registrar expediente en Panel Partner'}
+              </button>
+            </form>
+
+            <div className="card-stone stack-md" style={{ justifyContent: 'space-between' }}>
+              <div className="stack-md">
+                <h3>¿Prefieres resolverlo por chat o contabilidad?</h3>
+                <p className="text-secondary">
+                  Te preparamos el resumen listo para enviar por WhatsApp a nuestro equipo sin volver a explicar nada.
+                </p>
+                <a
+                  id="aud-whatsapp-send"
+                  href={buildWhatsAppLink(whatsappAuditText, whatsappNumber)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-emerald"
+                >
+                  <MessageCircle size={18} />
+                  Enviar diagnóstico por WhatsApp
+                </a>
+              </div>
+
+              <div style={{ paddingTop: 18, borderTop: '1px solid var(--border-subtle)' }} className="stack-sm">
+                <div className="row-wrap">
+                  <Building2 size={18} className="text-emerald" />
+                  <span className="fw-bold">¿Es factura de empresa o autónomo?</span>
+                </div>
+                <div className="field">
+                  <label htmlFor="aud-b2b-site">Nombre de la sede / centro de coste</label>
+                  <input
+                    id="aud-b2b-site"
+                    className="input"
+                    value={siteNameB2B}
+                    onChange={(e) => setSiteNameB2B(e.target.value)}
+                    placeholder="Ej. Restaurante Centro"
+                  />
+                </div>
+                <button
+                  id="aud-send-b2b"
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleSendToB2B()}
+                >
+                  Volcar a Pre-Contabilización B2B (PGC {result.input.supplyType === 'gas' ? '628.1' : result.input.supplyType === 'teleco' ? '629.4' : '628.0'})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
