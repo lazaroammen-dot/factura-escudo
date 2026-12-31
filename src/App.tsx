@@ -7,6 +7,7 @@ import { ComparatorView } from './components/ComparatorView';
 import { Footer } from './components/Footer';
 import { ActiveRoute, Header } from './components/Header';
 import { HomeView } from './components/HomeView';
+import { LegalDocType, LegalModal } from './components/LegalModal';
 import { PartnerBackofficeView } from './components/PartnerBackofficeView';
 import { ToolsHubView } from './components/ToolsHubView';
 import { BRAND_CONFIG } from './config/brand';
@@ -35,8 +36,17 @@ const DEFAULT_SETTINGS: PartnerSettings = {
   notes: '',
 };
 
+function detectInitialPartnerMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('modo') === 'partner' || params.get('view') === 'partner';
+}
+
 export const App: React.FC = () => {
-  const [route, setRoute] = useState<ActiveRoute>('inicio');
+  const [partnerMode, setPartnerMode] = useState<boolean>(() => detectInitialPartnerMode());
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    detectInitialPartnerMode() ? 'partner' : 'inicio'
+  );
   const [tariffs, setTariffs] = useState<AnyTariff[]>(ALL_INITIAL_TARIFFS);
   const [expedientes, setExpedientes] = useState<Expediente[]>(INITIAL_EXPEDIENTES);
   const [b2bInvoices, setB2BInvoices] = useState<B2BInvoiceRecord[]>(INITIAL_B2B_INVOICES);
@@ -45,6 +55,15 @@ export const App: React.FC = () => {
   const [pvpc, setPvpc] = useState<PvpcTodayData | null>(null);
   const [pendingSampleId, setPendingSampleId] = useState<string | null>(null);
   const [comparatorPowerPreset, setComparatorPowerPreset] = useState<number | null>(null);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
+  const [cookiesAccepted, setCookiesAccepted] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.sessionStorage.getItem('fe_cookies_ok') === '1';
+    } catch {
+      return true;
+    }
+  });
   const [activeRefCode, setActiveRefCode] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -97,6 +116,15 @@ export const App: React.FC = () => {
     notify(`Atribución activa para el colaborador ${clean}.`);
   };
 
+  const handleAcceptCookies = () => {
+    setCookiesAccepted(true);
+    try {
+      window.sessionStorage.setItem('fe_cookies_ok', '1');
+    } catch {
+      // Sin almacenamiento disponible
+    }
+  };
+
   return (
     <div className="app-shell">
       {activeRefCode && (
@@ -141,6 +169,7 @@ export const App: React.FC = () => {
         activeRoute={route}
         onNavigate={(next) => setRoute(next)}
         whatsappNumber={settings.whatsappNumber}
+        showPartnerTab={partnerMode}
       />
 
       <main className="main-content">
@@ -247,7 +276,68 @@ export const App: React.FC = () => {
           setRoute(next);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenLegal={(doc) => setLegalDoc(doc)}
+        onOpenPartnerAccess={() => {
+          setPartnerMode(true);
+          setRoute('partner');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
+
+      <LegalModal
+        docType={legalDoc}
+        honestyThreshold={settings.honestyThresholdEurYear}
+        onClose={() => setLegalDoc(null)}
+      />
+
+      {!cookiesAccepted && !toast && (
+        <div
+          role="region"
+          aria-label="Aviso de cookies técnicas"
+          style={{
+            position: 'fixed',
+            bottom: 18,
+            left: 18,
+            right: 18,
+            maxWidth: 680,
+            margin: '0 auto',
+            zIndex: 75,
+            background: 'var(--bg-white)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 12,
+            padding: '12px 16px',
+            boxShadow: 'var(--shadow-elevated)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 14,
+            flexWrap: 'wrap',
+            fontSize: '0.84rem',
+          }}
+        >
+          <span className="text-secondary" style={{ flex: 1, minWidth: 220 }}>
+            Usamos únicamente almacenamiento técnico esencial (sin cookies publicitarias invasivas).{' '}
+            <button
+              type="button"
+              onClick={() => setLegalDoc('cookies')}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'var(--emerald-dark)',
+                textDecoration: 'underline',
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              Ver política
+            </button>
+          </span>
+          <button id="cookies-accept-btn" type="button" className="btn btn-primary btn-sm" onClick={handleAcceptCookies}>
+            Aceptar
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="toast-banner" role="status" aria-live="polite">

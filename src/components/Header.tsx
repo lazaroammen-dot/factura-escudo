@@ -15,6 +15,7 @@ interface HeaderProps {
   activeRoute: ActiveRoute;
   onNavigate: (route: ActiveRoute) => void;
   whatsappNumber: string;
+  showPartnerTab: boolean;
 }
 
 const NAV_ITEMS: { id: ActiveRoute; label: string }[] = [
@@ -27,8 +28,9 @@ const NAV_ITEMS: { id: ActiveRoute; label: string }[] = [
   { id: 'partner', label: 'Partner' },
 ];
 
-export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsappNumber }) => {
+export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsappNumber, showPartnerTab }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const visibleItems = showPartnerTab ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id !== 'partner');
 
   const handleSelect = (route: ActiveRoute) => {
     onNavigate(route);
@@ -59,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsap
         </button>
 
         <nav className="nav-links" aria-label="Navegación principal">
-          {NAV_ITEMS.map((item) => (
+          {visibleItems.map((item) => (
             <button
               key={item.id}
               id={`nav-btn-${item.id}`}
@@ -96,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsap
       </div>
 
       <div className={`mobile-drawer ${mobileOpen ? 'open' : ''}`}>
-        {NAV_ITEMS.map((item) => (
+        {visibleItems.map((item) => (
           <button
             key={item.id}
             id={`mobile-nav-${item.id}`}

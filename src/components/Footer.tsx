@@ -2,12 +2,19 @@ import React from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { BRAND_CONFIG } from '../config/brand';
 import { ActiveRoute } from './Header';
+import { LegalDocType } from './LegalModal';
 
 interface FooterProps {
   onNavigate: (route: ActiveRoute) => void;
+  onOpenLegal: (doc: LegalDocType) => void;
+  onOpenPartnerAccess: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
+export const Footer: React.FC<FooterProps> = ({
+  onNavigate,
+  onOpenLegal,
+  onOpenPartnerAccess,
+}) => {
   return (
     <footer className="site-footer">
       <div className="container">
@@ -58,24 +65,44 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                   Programa de colaboradores (?ref=)
                 </button>
               </li>
-              <li>
-                <button type="button" onClick={() => onNavigate('partner')}>
-                  Panel de gestión y conciliación
-                </button>
-              </li>
             </ul>
           </div>
 
           <div>
-            <h4 style={{ color: '#fff', fontSize: '0.92rem' }}>Transparencia y contacto</h4>
+            <h4 style={{ color: '#fff', fontSize: '0.92rem' }}>Legal y transparencia</h4>
             <ul className="footer-links">
-              <li className="footer-muted">{BRAND_CONFIG.email}</li>
-              <li className="footer-muted">{BRAND_CONFIG.schedule}</li>
-              <li className="footer-muted">
-                Catálogo revisado: <span className="mono">{BRAND_CONFIG.defaults.catalogUpdatedDate}</span>
+              <li>
+                <button id="footer-legal-aviso" type="button" onClick={() => onOpenLegal('aviso')}>
+                  Aviso Legal y Condiciones
+                </button>
               </li>
-              <li className="footer-muted">
-                Ordenado por coste anual real (12m), incluyendo tarifas de referencia sin comisión (PVPC, TUR, DIGI, O2).
+              <li>
+                <button id="footer-legal-privacidad" type="button" onClick={() => onOpenLegal('privacidad')}>
+                  Política de Privacidad (RGPD)
+                </button>
+              </li>
+              <li>
+                <button id="footer-legal-cookies" type="button" onClick={() => onOpenLegal('cookies')}>
+                  Política de Cookies
+                </button>
+              </li>
+              <li>
+                <button id="footer-legal-metodologia" type="button" onClick={() => onOpenLegal('metodologia')}>
+                  Metodología Independiente
+                </button>
+              </li>
+              <li className="footer-muted" style={{ paddingTop: 4 }}>
+                {BRAND_CONFIG.email} · Catálogo: <span className="mono">{BRAND_CONFIG.defaults.catalogUpdatedDate}</span>
+              </li>
+              <li style={{ paddingTop: 4 }}>
+                <button
+                  id="footer-partner-access"
+                  type="button"
+                  style={{ color: 'rgba(230, 236, 233, 0.56)', fontSize: '0.78rem' }}
+                  onClick={onOpenPartnerAccess}
+                >
+                  Acceso Backoffice Partner →
+                </button>
               </li>
             </ul>
           </div>
