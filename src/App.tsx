@@ -1,15 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { CheckCircle2, Tag, X } from 'lucide-react';
-import { AuditorView } from './components/AuditorView';
-import { B2BAccountingView } from './components/B2BAccountingView';
-import { CollaboratorsView } from './components/CollaboratorsView';
-import { ComparatorView } from './components/ComparatorView';
 import { Footer } from './components/Footer';
 import { ActiveRoute, Header } from './components/Header';
 import { HomeView } from './components/HomeView';
 import { LegalDocType, LegalModal } from './components/LegalModal';
-import { PartnerBackofficeView } from './components/PartnerBackofficeView';
-import { ToolsHubView } from './components/ToolsHubView';
 import { BRAND_CONFIG } from './config/brand';
 import {
   ALL_INITIAL_TARIFFS,
@@ -24,7 +18,41 @@ import {
   Expediente,
   PartnerSettings,
   PvpcTodayData,
+  StoreData,
 } from './types/domain';
+
+const AuditorView = React.lazy(() =>
+  import('./components/AuditorView').then((m) => ({ default: m.AuditorView }))
+);
+const ComparatorView = React.lazy(() =>
+  import('./components/ComparatorView').then((m) => ({ default: m.ComparatorView }))
+);
+const ToolsHubView = React.lazy(() =>
+  import('./components/ToolsHubView').then((m) => ({ default: m.ToolsHubView }))
+);
+const GuidesAndProvidersView = React.lazy(() =>
+  import('./components/GuidesAndProvidersView').then((m) => ({ default: m.GuidesAndProvidersView }))
+);
+const B2BAccountingView = React.lazy(() =>
+  import('./components/B2BAccountingView').then((m) => ({ default: m.B2BAccountingView }))
+);
+const CollaboratorsView = React.lazy(() =>
+  import('./components/CollaboratorsView').then((m) => ({ default: m.CollaboratorsView }))
+);
+const PartnerBackofficeView = React.lazy(() =>
+  import('./components/PartnerBackofficeView').then((m) => ({ default: m.PartnerBackofficeView }))
+);
+
+const ROUTE_TITLES: Record<ActiveRoute, string> = {
+  inicio: `${BRAND_CONFIG.name} — Comparador, Auditoría y Contabilización de Energía y Telefonía en España`,
+  auditor: `Auditor Forense de Facturas (QR CNMC y PDF) | ${BRAND_CONFIG.name}`,
+  comparador: `Comparador de Luz, Gas y Fibra Real 12 Meses | ${BRAND_CONFIG.name}`,
+  calculadoras: `Calculadoras de Potencia, Bono Social y Permanencia | ${BRAND_CONFIG.name}`,
+  guias: `Guías de Compañías, Derechos de Alta BOE y Preguntas Frecuentes | ${BRAND_CONFIG.name}`,
+  b2b: `Pre-Contabilización B2B de Suministros (PGC 628/629) | ${BRAND_CONFIG.name}`,
+  colaboradores: `Programa de Colaboradores y Prescriptores (?ref=) | ${BRAND_CONFIG.name}`,
+  partner: `Panel Backoffice Partner y Conciliación | ${BRAND_CONFIG.name}`,
+};
 
 const DEFAULT_SETTINGS: PartnerSettings = {
   partnerName: 'Cliente Partner Backoffice (Energía + Telefonía)',
@@ -80,6 +108,10 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    document.title = ROUTE_TITLES[route] || ROUTE_TITLES.inicio;
+  }, [route]);
+
+  useEffect(() => {
     let active = true;
     void Promise.allSettled([
       api.getTariffs(),
@@ -114,6 +146,14 @@ export const App: React.FC = () => {
     setRoute('auditor');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     notify(`Atribución activa para el colaborador ${clean}.`);
+  };
+
+  const handleStoreRestored = (data: StoreData) => {
+    if (Array.isArray(data.tariffs) && data.tariffs.length > 0) setTariffs(data.tariffs);
+    if (Array.isArray(data.expedientes)) setExpedientes(data.expedientes);
+    if (Array.isArray(data.b2bInvoices)) setB2BInvoices(data.b2bInvoices);
+    if (Array.isArray(data.collaborators)) setCollaborators(data.collaborators);
+    if (data.partnerSettings) setSettings(data.partnerSettings);
   };
 
   const handleAcceptCookies = () => {
@@ -173,102 +213,127 @@ export const App: React.FC = () => {
       />
 
       <main className="main-content">
-        {route === 'inicio' && (
-          <HomeView
-            tariffs={tariffs}
-            pvpc={pvpc}
-            whatsappNumber={settings.whatsappNumber}
-            honestyThreshold={settings.honestyThresholdEurYear}
-            onNavigate={(next) => {
-              setRoute(next);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onLoadSampleAudit={handleLoadSampleAudit}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="container section">
+              <div className="card text-secondary">Cargando sección...</div>
+            </div>
+          }
+        >
+          {route === 'inicio' && (
+            <HomeView
+              tariffs={tariffs}
+              pvpc={pvpc}
+              whatsappNumber={settings.whatsappNumber}
+              honestyThreshold={settings.honestyThresholdEurYear}
+              onNavigate={(next) => {
+                setRoute(next);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onLoadSampleAudit={handleLoadSampleAudit}
+            />
+          )}
 
-        {route === 'auditor' && (
-          <AuditorView
-            tariffs={tariffs}
-            honestyThreshold={settings.honestyThresholdEurYear}
-            partnerSplitPercent={settings.partnerSplitPercent}
-            whatsappNumber={settings.whatsappNumber}
-            activeRefCode={activeRefCode}
-            initialSampleId={pendingSampleId}
-            onConsumeInitialSample={() => setPendingSampleId(null)}
-            onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
-            onB2BInvoiceAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
-            onNotify={notify}
-          />
-        )}
+          {route === 'auditor' && (
+            <AuditorView
+              tariffs={tariffs}
+              honestyThreshold={settings.honestyThresholdEurYear}
+              partnerSplitPercent={settings.partnerSplitPercent}
+              whatsappNumber={settings.whatsappNumber}
+              activeRefCode={activeRefCode}
+              initialSampleId={pendingSampleId}
+              onConsumeInitialSample={() => setPendingSampleId(null)}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+              onB2BInvoiceAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
+              onNotify={notify}
+            />
+          )}
 
-        {route === 'comparador' && (
-          <ComparatorView
-            key={comparatorPowerPreset ? `preset-${comparatorPowerPreset}` : 'default'}
-            tariffs={tariffs}
-            partnerSplitPercent={settings.partnerSplitPercent}
-            activeRefCode={activeRefCode}
-            initialPowerKw={comparatorPowerPreset}
-            onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
-            onNotify={notify}
-          />
-        )}
+          {route === 'comparador' && (
+            <ComparatorView
+              key={comparatorPowerPreset ? `preset-${comparatorPowerPreset}` : 'default'}
+              tariffs={tariffs}
+              partnerSplitPercent={settings.partnerSplitPercent}
+              activeRefCode={activeRefCode}
+              initialPowerKw={comparatorPowerPreset}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+              onNotify={notify}
+            />
+          )}
 
-        {route === 'calculadoras' && (
-          <ToolsHubView
-            whatsappNumber={settings.whatsappNumber}
-            onGoToComparator={(preset) => {
-              if (preset?.powerKw) setComparatorPowerPreset(preset.powerKw);
-              setRoute('comparador');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onNotify={notify}
-          />
-        )}
+          {route === 'calculadoras' && (
+            <ToolsHubView
+              whatsappNumber={settings.whatsappNumber}
+              onGoToComparator={(preset) => {
+                if (preset?.powerKw) setComparatorPowerPreset(preset.powerKw);
+                setRoute('comparador');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onNotify={notify}
+            />
+          )}
 
-        {route === 'b2b' && (
-          <B2BAccountingView
-            invoices={b2bInvoices}
-            onAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
-            onDeleted={(id) => setB2BInvoices((prev) => prev.filter((i) => i.id !== id))}
-            onNotify={notify}
-          />
-        )}
+          {route === 'guias' && (
+            <GuidesAndProvidersView
+              whatsappNumber={settings.whatsappNumber}
+              honestyThreshold={settings.honestyThresholdEurYear}
+              onNavigate={(next) => {
+                setRoute(next);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onGoToComparatorWithPower={(kw) => {
+                setComparatorPowerPreset(kw);
+                setRoute('comparador');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
 
-        {route === 'colaboradores' && (
-          <CollaboratorsView
-            collaborators={collaborators}
-            expedientes={expedientes}
-            partnerSplitPercent={settings.partnerSplitPercent}
-            onAdded={(col) => setCollaborators((prev) => [col, ...prev])}
-            onDeleted={(id) => setCollaborators((prev) => prev.filter((c) => c.id !== id))}
-            onSimulateRef={handleSimulateRef}
-            onNotify={notify}
-          />
-        )}
+          {route === 'b2b' && (
+            <B2BAccountingView
+              invoices={b2bInvoices}
+              onAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
+              onDeleted={(id) => setB2BInvoices((prev) => prev.filter((i) => i.id !== id))}
+              onNotify={notify}
+            />
+          )}
 
-        {route === 'partner' && (
-          <PartnerBackofficeView
-            expedientes={expedientes}
-            tariffs={tariffs}
-            settings={settings}
-            onSettingsUpdated={setSettings}
-            onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
-            onExpedienteUpdated={(exp) =>
-              setExpedientes((prev) => prev.map((e) => (e.id === exp.id ? exp : e)))
-            }
-            onExpedientesReplaced={(list) => setExpedientes(list)}
-            onExpedienteDeleted={(id) =>
-              setExpedientes((prev) => prev.filter((e) => e.id !== id))
-            }
-            onTariffUpdated={(tariff) =>
-              setTariffs((prev) => prev.map((t) => (t.id === tariff.id ? tariff : t)))
-            }
-            onTariffCreated={(tariff) => setTariffs((prev) => [tariff, ...prev])}
-            onTariffsReset={(list) => setTariffs(list)}
-            onNotify={notify}
-          />
-        )}
+          {route === 'colaboradores' && (
+            <CollaboratorsView
+              collaborators={collaborators}
+              expedientes={expedientes}
+              partnerSplitPercent={settings.partnerSplitPercent}
+              onAdded={(col) => setCollaborators((prev) => [col, ...prev])}
+              onDeleted={(id) => setCollaborators((prev) => prev.filter((c) => c.id !== id))}
+              onSimulateRef={handleSimulateRef}
+              onNotify={notify}
+            />
+          )}
+
+          {route === 'partner' && (
+            <PartnerBackofficeView
+              expedientes={expedientes}
+              tariffs={tariffs}
+              settings={settings}
+              onSettingsUpdated={setSettings}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+              onExpedienteUpdated={(exp) =>
+                setExpedientes((prev) => prev.map((e) => (e.id === exp.id ? exp : e)))
+              }
+              onExpedientesReplaced={(list) => setExpedientes(list)}
+              onExpedienteDeleted={(id) =>
+                setExpedientes((prev) => prev.filter((e) => e.id !== id))
+              }
+              onTariffUpdated={(tariff) =>
+                setTariffs((prev) => prev.map((t) => (t.id === tariff.id ? tariff : t)))
+              }
+              onTariffCreated={(tariff) => setTariffs((prev) => [tariff, ...prev])}
+              onTariffsReset={(list) => setTariffs(list)}
+              onStoreRestored={handleStoreRestored}
+              onNotify={notify}
+            />
+          )}
+        </Suspense>
       </main>
 
       <Footer

@@ -458,10 +458,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span className="section-eyebrow" style={{ marginBottom: 4 }}>
                     <Zap size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
                     Semáforo horario · {pvpc.dateLabel}
+                    {pvpc.updatedAtLabel ? ` · ${pvpc.updatedAtLabel} CET` : ''}
                   </span>
-                  <h3>Precio de la luz hora a hora (PVPC orientativo)</h3>
+                  <h3>
+                    Precio de la luz hora a hora ({pvpc.isLiveRee ? 'PVPC oficial REE' : 'PVPC orientativo'})
+                  </h3>
                 </div>
                 <div className="row-wrap">
+                  {pvpc.isLiveRee ? (
+                    <span id="pvpc-live-badge" className="tag tag-emerald">Datos oficiales REE en directo</span>
+                  ) : (
+                    <span id="pvpc-live-badge" className="tag tag-neutral">Perfil orientativo</span>
+                  )}
                   <span className="tag tag-emerald">Valle: {pvpc.minPrice.toFixed(3)} €/kWh</span>
                   <span className="tag tag-amber">Media: {pvpc.avgPrice.toFixed(3)} €/kWh</span>
                   <span className="tag tag-terracotta">Punta: {pvpc.maxPrice.toFixed(3)} €/kWh</span>
@@ -528,9 +536,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* ACCESO A CALCULADORAS Y COLABORADORES */}
+      {/* ACCESO A CALCULADORAS, GUÍAS Y COLABORADORES */}
       <section className="section">
-        <div className="container grid-2">
+        <div className="container grid-3">
           <div className="card stack-sm" style={{ justifyContent: 'space-between' }}>
             <div className="stack-sm">
               <span className="section-eyebrow">Herramientas gratuitas</span>
@@ -548,6 +556,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => onNavigate('calculadoras')}
               >
                 Abrir calculadoras
+                <ArrowRight size={15} />
+              </button>
+            </div>
+          </div>
+          <div className="card stack-sm" style={{ justifyContent: 'space-between' }}>
+            <div className="stack-sm">
+              <span className="section-eyebrow">Guías y trámites BOE</span>
+              <h3>Cara a cara de compañías y coste oficial de alta</h3>
+              <p className="text-secondary">
+                Compara Endesa vs Iberdrola, Octopus vs Imagina, TUR vs libre o DIGI vs O2, y calcula los derechos de
+                extensión, acceso y enganche por provincia.
+              </p>
+            </div>
+            <div>
+              <button
+                id="home-goto-guias"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('guias')}
+              >
+                Explorar guías y trámites
                 <ArrowRight size={15} />
               </button>
             </div>

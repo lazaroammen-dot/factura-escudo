@@ -6,7 +6,35 @@
     <title>FacturaEscudo — Comparador, Auditoría y Contabilización de Energía y Telefonía en España</title>
     <meta
       name="description"
-      content="Audita gratis tu factura de luz, gas o fibra sin registro ni llamadas comerciales. Compara precios reales a 12 meses en toda España y pre-contabiliza suministros para empresas y autónomos."
+      content="Audita gratis tu factura de luz, gas o fibra sin registro ni llamadas comerciales. Compara precios reales a 12 meses en toda España (IVA, IGIC, IPSI) y pre-contabiliza suministros para empresas y autónomos."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://factura-escudo.vercel.app/" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23152822'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-weight='800' font-size='28' fill='%2358d3a2'%3EFE%3C/text%3E%3C/svg%3E"
+    />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="FacturaEscudo" />
+    <meta property="og:url" content="https://factura-escudo.vercel.app/" />
+    <meta
+      property="og:title"
+      content="FacturaEscudo — Comparador y Auditoría Independiente de Luz, Gas y Telefonía en España"
+    />
+    <meta
+      property="og:description"
+      content="Escanea el QR CNMC o sube tu PDF sin registro previo. Detecta seguros ocultos, energía reactiva, Bono Social y pre-contabiliza tus facturas PGC 628/629."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta
+      name="twitter:title"
+      content="FacturaEscudo — Auditoría de Energía y Telefonía en toda España"
+    />
+    <meta
+      name="twitter:description"
+      content="Compara luz 2.0TD/3.0TD, gas y fibra con coste real a 12 meses. Incluye PVPC, TUR, DIGI y O2."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,6 +42,59 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "FacturaEscudo",
+            "url": "https://factura-escudo.vercel.app/",
+            "inLanguage": "es-ES",
+            "description": "Comparador transparente, auditoría forense de facturas (QR CNMC y PDF) y pre-contabilización de suministros en toda España."
+          },
+          {
+            "@type": "FinancialService",
+            "name": "FacturaEscudo",
+            "url": "https://factura-escudo.vercel.app/",
+            "areaServed": {
+              "@type": "Country",
+              "name": "España"
+            },
+            "serviceType": "Intermediación, auditoría y pre-contabilización de energía y telecomunicaciones"
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "¿Me quedo sin luz, gas o internet al cambiar de compañía?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No en luz y gas: el suministro físico llega por la misma red de la distribuidora con corte cero. En fibra y móvil la portabilidad se programa manteniendo tu número."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "¿El comparador calcula IVA, IGIC e IPSI en toda España?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Sí. A partir del código postal aplica automáticamente IVA en Península y Baleares, IGIC en Canarias (0% luz doméstica hasta 10 kW, 3% empresas, 7% teleco) e IPSI en Ceuta y Melilla."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "¿Por qué mostráis PVPC, TUR Gas, DIGI y O2 aunque no paguen comisión?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Por transparencia independiente. Etiquetamos las referencias sin comisión para comparar el mercado completo con total credibilidad."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

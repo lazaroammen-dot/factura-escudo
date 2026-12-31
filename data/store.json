@@ -923,6 +923,38 @@
       "status": "alerta_sobrecoste"
     }
   ],
+  "collaborators": [
+    {
+      "id": "COL-001",
+      "code": "FINCAS-MAYOR",
+      "name": "Administración de Fincas Mayor SL",
+      "category": "fincas",
+      "commissionSharePercent": 25,
+      "contactPhone": "910 222 333",
+      "leadsCount": 1,
+      "createdAt": "2026-11-10T09:00:00.000Z"
+    },
+    {
+      "id": "COL-002",
+      "code": "GESTORIA-NORTE",
+      "name": "Asesoría Fiscal Norte",
+      "category": "gestoria",
+      "commissionSharePercent": 20,
+      "contactPhone": "934 555 666",
+      "leadsCount": 1,
+      "createdAt": "2026-11-22T12:00:00.000Z"
+    },
+    {
+      "id": "COL-003",
+      "code": "AMIGO-10",
+      "name": "Canal Referidos Hogar",
+      "category": "particular",
+      "commissionSharePercent": 15,
+      "contactPhone": "600 000 000",
+      "leadsCount": 0,
+      "createdAt": "2026-12-01T10:00:00.000Z"
+    }
+  ],
   "partnerSettings": {
     "partnerName": "Cliente Partner Backoffice (Energía + Telefonía)",
     "partnerSplitPercent": 70,

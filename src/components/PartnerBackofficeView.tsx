@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
   GasTariff,
   PartnerSettings,
   ReconciliationReport,
+  StoreData,
   TelecomTariff,
   Vertical,
 } from '../types/domain';
@@ -39,6 +40,7 @@ interface PartnerBackofficeViewProps {
   onTariffUpdated: (tariff: AnyTariff) => void;
   onTariffCreated: (tariff: AnyTariff) => void;
   onTariffsReset: (list: AnyTariff[]) => void;
+  onStoreRestored: (data: StoreData) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -73,8 +75,10 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   onTariffUpdated,
   onTariffCreated,
   onTariffsReset,
+  onStoreRestored,
   onNotify,
 }) => {
+  const backupFileRef = useRef<HTMLInputElement>(null);
   const [subTab, setSubTab] = useState<PartnerTab>('cartera');
   const [statusFilter, setStatusFilter] = useState<'TODOS' | ExpedienteStatus>('TODOS');
   const [draftSettings, setDraftSettings] = useState<PartnerSettings>(settings);
@@ -392,6 +396,43 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
     }
   };
 
+  const handleBackupJson = async () => {
+    try {
+      const snapshot = await api.exportStoreSnapshot();
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `factura-escudo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onNotify('Copia de seguridad completa (.json) descargada.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error descargando copia de seguridad');
+    }
+  };
+
+  const handleRestoreJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { store?: Partial<StoreData> } & Partial<StoreData>;
+      const payload = parsed && typeof parsed === 'object' && parsed.store ? parsed.store : parsed;
+      const restored = await api.restoreStoreSnapshot(payload);
+      onStoreRestored(restored);
+      setDraftSettings(restored.partnerSettings);
+      onNotify(
+        `Copia restaurada: ${restored.tariffs.length} tarifas, ${restored.expedientes.length} expedientes y ${restored.b2bInvoices.length} facturas B2B.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo restaurar el archivo JSON');
+    }
+  };
+
   return (
     <div className="container section">
       <div className="section-header">
@@ -405,6 +446,34 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
           </p>
         </div>
         <div className="row-wrap">
+          <input
+            ref={backupFileRef}
+            id="partner-restore-file-input"
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => void handleRestoreJsonFile(e)}
+          />
+          <button
+            id="partner-backup-json"
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void handleBackupJson()}
+            title="Descarga un archivo JSON con tarifas, expedientes, facturas B2B, colaboradores y ajustes"
+          >
+            <Download size={15} />
+            Backup JSON
+          </button>
+          <button
+            id="partner-restore-json"
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => backupFileRef.current?.click()}
+            title="Restaura una copia de seguridad completa desde JSON"
+          >
+            <Upload size={15} />
+            Restaurar JSON
+          </button>
           <button
             id="partner-settings-toggle"
             type="button"

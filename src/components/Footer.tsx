@@ -56,6 +56,11 @@ export const Footer: React.FC<FooterProps> = ({
                 </button>
               </li>
               <li>
+                <button type="button" onClick={() => onNavigate('guias')}>
+                  Guías de compañías y coste de alta
+                </button>
+              </li>
+              <li>
                 <button type="button" onClick={() => onNavigate('b2b')}>
                   Pre-contabilización para empresas
                 </button>

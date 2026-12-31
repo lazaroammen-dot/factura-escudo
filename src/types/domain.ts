@@ -305,11 +305,27 @@ export interface PvpcHour {
 export interface PvpcTodayData {
   dateLabel: string;
   sourceNote: string;
+  isLiveRee?: boolean;
+  updatedAtLabel?: string;
   avgPrice: number;
   minPrice: number;
   maxPrice: number;
   bestHoursRange: string;
   hours: PvpcHour[];
+}
+
+export interface StoreData {
+  tariffs: AnyTariff[];
+  expedientes: Expediente[];
+  b2bInvoices: B2BInvoiceRecord[];
+  collaborators: Collaborator[];
+  partnerSettings: PartnerSettings;
+}
+
+export interface StoreSnapshot {
+  version: string;
+  exportedAt: string;
+  store: StoreData;
 }
 
 export interface ComboComparisonResult {

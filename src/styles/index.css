@@ -943,3 +943,212 @@ tbody tr:hover {
   align-items: center;
   gap: 10px;
 }
+
+/* Propuesta Formal Imprimible / Informe PDF */
+.print-proposal-sheet {
+  display: none;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 28px 32px;
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-elevated);
+}
+
+.print-proposal-sheet.preview-open {
+  display: block;
+}
+
+.proposal-header-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--ink-primary);
+  margin-bottom: 18px;
+}
+
+.proposal-meta-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--bg-paper);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  margin-bottom: 18px;
+  font-size: 0.86rem;
+}
+
+.proposal-verdict-box {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.proposal-metric {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  background: var(--bg-white);
+}
+
+.proposal-metric.highlight {
+  background: var(--emerald-soft);
+  border-color: rgba(26, 117, 83, 0.35);
+}
+
+.proposal-legal-foot {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+/* Guías y FAQ acordeón editorial */
+.faq-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-white);
+  overflow: hidden;
+}
+
+.faq-trigger {
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 15px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.96rem;
+}
+
+.faq-trigger:hover {
+  background: var(--bg-paper);
+}
+
+.faq-body {
+  padding: 0 18px 16px;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+
+.duel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.step-badge-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.step-badge-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 720px) {
+  .proposal-verdict-box,
+  .duel-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .print-proposal-sheet {
+    padding: 18px;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 11px !important;
+  }
+
+  .site-header,
+  .site-footer,
+  .mobile-drawer,
+  .toast-banner,
+  .no-print,
+  [role='region'] {
+    display: none !important;
+  }
+
+  .container {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .section {
+    padding: 0 !important;
+  }
+
+  .print-proposal-sheet,
+  .print-proposal-sheet.preview-open {
+    display: block !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .card,
+  .card-stone,
+  .proposal-metric,
+  .proposal-meta-strip,
+  .finding-row,
+  tr {
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .proposal-verdict-box {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  table {
+    font-size: 10.5px !important;
+  }
+
+  th,
+  td {
+    padding: 8px 10px !important;
+  }
+}
+

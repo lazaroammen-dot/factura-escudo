@@ -8,6 +8,8 @@ import {
   PartnerSettings,
   PvpcTodayData,
   ReconciliationReport,
+  StoreData,
+  StoreSnapshot,
 } from '../types/domain';
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
@@ -64,4 +66,7 @@ export const api = {
     fetchJson<ReconciliationReport>('/api/reconcile-settlement', { method: 'POST', body: JSON.stringify({ csvText }) }),
   applyReconciliation: (updates: { expedienteId: string; status: ExpedienteStatus; grossCommissionEur?: number }[]) =>
     fetchJson<Expediente[]>('/api/reconcile-settlement/apply', { method: 'POST', body: JSON.stringify({ updates }) }),
+  exportStoreSnapshot: () => fetchJson<StoreSnapshot>('/api/store/snapshot'),
+  restoreStoreSnapshot: (store: Partial<StoreData>) =>
+    fetchJson<StoreData>('/api/store/restore', { method: 'POST', body: JSON.stringify({ store }) }),
 };

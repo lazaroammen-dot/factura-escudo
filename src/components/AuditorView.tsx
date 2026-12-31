@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  FileText,
   FileUp,
   MessageCircle,
+  Printer,
   QrCode,
   ShieldCheck,
   Sparkles,
@@ -55,6 +57,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<AuditResult | null>(null);
   const [selectedRec, setSelectedRec] = useState<AuditRecommendation | null>(null);
+  const [showProposalPreview, setShowProposalPreview] = useState(false);
 
   // Campos de cierre (solo tras ver el diagnóstico Zero-Gate)
   const [clientName, setClientName] = useState('');
@@ -230,7 +233,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
 
   return (
     <div className="container section">
-      <div className="section-header">
+      <div className="section-header no-print">
         <div>
           <span className="section-eyebrow">Auditoría Zero-Gate</span>
           <h1>Diagnóstico forense de tu factura sin registro previo</h1>
@@ -242,7 +245,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
       </div>
 
       {/* ENTRADA: SUBIDA + QR + 4 CASOS DE PRUEBA */}
-      <div className="grid-2" style={{ marginBottom: 26 }}>
+      <div className="grid-2 no-print" style={{ marginBottom: 26 }}>
         <div className="card stack-md">
           <div
             id="auditor-dropzone"
@@ -355,7 +358,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="finding-row critical" style={{ marginBottom: 22 }}>
+        <div className="finding-row critical no-print" style={{ marginBottom: 22 }}>
           <div className="row-wrap">
             <AlertTriangle size={18} />
             <span>{errorMsg}</span>
@@ -366,9 +369,213 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
       {/* RESULTADO ZERO-GATE */}
       {result && (
         <div className="stack-lg">
+          {/* Barra de informe formal PDF / Impresión */}
+          <div className="card-stone row-between no-print" style={{ padding: '14px 18px' }}>
+            <div>
+              <div className="fw-bold" style={{ fontSize: '0.94rem' }}>
+                ¿Quieres presentar este estudio a tu empresa, comunidad o familia?
+              </div>
+              <div className="text-muted">
+                Genera una hoja de propuesta formal con marca, CUPS, desglose fiscal ({result.taxInfo.taxName}) y ahorro a 12 meses.
+              </div>
+            </div>
+            <div className="row-wrap">
+              <button
+                id="aud-toggle-proposal-preview"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowProposalPreview((prev) => !prev)}
+              >
+                <FileText size={15} />
+                {showProposalPreview ? 'Ocultar vista previa' : 'Vista previa propuesta formal'}
+              </button>
+              <button
+                id="aud-print-pdf"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => window.print()}
+              >
+                <Printer size={15} />
+                Imprimir / Guardar Informe PDF
+              </button>
+            </div>
+          </div>
+
+          {/* HOJA DE PROPUESTA FORMAL (solo visible en vista previa o al imprimir/PDF) */}
+          <section
+            id="aud-proposal-sheet"
+            aria-label="Propuesta formal de ahorro"
+            className={`print-proposal-sheet ${showProposalPreview ? 'preview-open' : ''}`}
+          >
+            <div className="proposal-header-grid">
+              <div>
+                <div className="row-wrap" style={{ gap: 10, marginBottom: 6 }}>
+                  <span className="brand-emblem">{BRAND_CONFIG.shortName}</span>
+                  <span style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: '1.3rem' }}>
+                    {BRAND_CONFIG.name}
+                  </span>
+                </div>
+                <div className="text-muted" style={{ fontSize: '0.84rem' }}>
+                  {BRAND_CONFIG.tagline} · Informe Técnico de Auditoría y Optimización
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', fontSize: '0.82rem' }}>
+                <div className="fw-bold mono">Ref: {result.id}</div>
+                <div className="text-muted">
+                  Fecha: {new Date(result.createdAt).toLocaleDateString('es-ES')}
+                </div>
+                <div className="text-muted">
+                  {BRAND_CONFIG.email} · WhatsApp +{whatsappNumber}
+                </div>
+              </div>
+            </div>
+
+            <div className="proposal-meta-strip">
+              <div>
+                <div className="kpi-label">Titular / Empresa</div>
+                <div className="fw-bold" style={{ marginTop: 2 }}>
+                  {clientName.trim() || 'Estudio Preliminar Sin Datos Personales'}
+                </div>
+              </div>
+              <div>
+                <div className="kpi-label">Suministro</div>
+                <div className="fw-bold" style={{ marginTop: 2 }}>
+                  {result.input.supplyType.toUpperCase()} ({result.input.segment === 'empresa' ? 'Empresa / Pyme' : 'Hogar'})
+                </div>
+              </div>
+              <div>
+                <div className="kpi-label">CUPS / Referencia</div>
+                <div className="mono fw-bold" style={{ marginTop: 2, wordBreak: 'break-all' }}>
+                  {result.input.cups || 'No indicado'}
+                </div>
+              </div>
+              <div>
+                <div className="kpi-label">Ubicación y Régimen</div>
+                <div className="fw-bold" style={{ marginTop: 2 }}>
+                  CP {result.taxInfo.postalCode} · {result.taxInfo.province} ({result.taxInfo.taxName})
+                </div>
+              </div>
+            </div>
+
+            {(() => {
+              const target = selectedRec || result.recommendations[0];
+              const targetAnnual = target ? target.estimatedAnnualCostEur : result.bestAnnualOfferEur;
+              const savingEur = Math.max(0, result.normalizedAnnualCurrentEur - targetAnnual);
+              const savingPct =
+                result.normalizedAnnualCurrentEur > 0
+                  ? Math.round((savingEur / result.normalizedAnnualCurrentEur) * 100)
+                  : 0;
+
+              return (
+                <div className="proposal-verdict-box">
+                  <div className="proposal-metric">
+                    <div className="kpi-label">Coste anual actual</div>
+                    <div className="kpi-value" style={{ fontSize: '1.45rem' }}>
+                      {result.normalizedAnnualCurrentEur.toFixed(0)} €
+                    </div>
+                    <div className="kpi-sub">
+                      {result.normalizedMonthlyCurrentEur.toFixed(2)} €/mes normalizado
+                    </div>
+                  </div>
+                  <div className="proposal-metric">
+                    <div className="kpi-label">Propuesta seleccionada</div>
+                    <div className="kpi-value text-emerald" style={{ fontSize: '1.45rem' }}>
+                      {targetAnnual.toFixed(0)} €
+                    </div>
+                    <div className="kpi-sub">
+                      {target ? `${target.provider} · ${target.name}` : 'Mejor opción de mercado'}
+                    </div>
+                  </div>
+                  <div className="proposal-metric highlight">
+                    <div className="kpi-label">Ahorro anual estimado</div>
+                    <div className="kpi-value text-emerald" style={{ fontSize: '1.45rem' }}>
+                      {savingEur.toFixed(0)} € ({savingPct}%)
+                    </div>
+                    <div className="kpi-sub">
+                      {result.honestAdvice === 'CAMBIAR'
+                        ? 'Cambio recomendado (supera umbral)'
+                        : 'Recomendación: mantener tarifa actual'}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className={`finding-row ${result.honestAdvice === 'CAMBIAR' ? 'warning' : 'ok'}`} style={{ marginBottom: 18 }}>
+              <div>
+                <div className="fw-bold">
+                  Dictamen de Honestidad Radical: {result.honestAdvice === 'CAMBIAR' ? 'CAMBIO RECOMENDADO' : 'NO RECOMENDAMOS CAMBIAR'}
+                </div>
+                <p className="text-secondary" style={{ marginTop: 4, fontSize: '0.86rem' }}>
+                  {result.honestReason}
+                </p>
+              </div>
+            </div>
+
+            <div className="stack-sm" style={{ marginBottom: 18 }}>
+              <h3 style={{ fontSize: '1rem' }}>Hallazgos técnicos detectados en la auditoría</h3>
+              {result.findings.map((f) => (
+                <div key={`pdf-${f.id}`} className={`finding-row ${f.severity}`} style={{ padding: '10px 13px' }}>
+                  <div>
+                    <div className="fw-bold" style={{ fontSize: '0.86rem' }}>{f.title}</div>
+                    <div className="text-secondary" style={{ fontSize: '0.8rem', marginTop: 2 }}>{f.description}</div>
+                  </div>
+                  {f.estimatedAnnualImpactEur > 0 && (
+                    <span className="tag tag-terracotta tabular" style={{ flexShrink: 0 }}>
+                      {f.estimatedAnnualImpactEur.toFixed(0)} €/año
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="stack-sm">
+              <h3 style={{ fontSize: '1rem' }}>Comparativa transparente de las 4 mejores opciones</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Compañía y tarifa</th>
+                      <th>Transparencia</th>
+                      <th>Est. / mes</th>
+                      <th>Est. / año</th>
+                      <th>Ahorro / año</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.recommendations.slice(0, 4).map((rec) => (
+                      <tr key={`pdf-rec-${rec.tariffId}`}>
+                        <td>
+                          <strong>{rec.provider}</strong> — {rec.name}
+                        </td>
+                        <td>
+                          {rec.isReferenceNoCommission ? 'Referencia sin comisión' : (rec.badge || 'Oferta canal')}
+                        </td>
+                        <td className="tabular">{rec.estimatedMonthlyCostEur.toFixed(2)} €</td>
+                        <td className="tabular">{rec.estimatedAnnualCostEur.toFixed(0)} €</td>
+                        <td className="tabular fw-bold">
+                          {rec.estimatedAnnualSavingEur > 0 ? `+${rec.estimatedAnnualSavingEur.toFixed(0)} €` : '0 €'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="proposal-legal-foot">
+              <span>
+                © 2026 {BRAND_CONFIG.name} · {BRAND_CONFIG.legalEntity} · {BRAND_CONFIG.address}
+              </span>
+              <span>
+                Estudio orientativo basado en datos aportados y tarifas vigentes; no vinculante ni constituye cesión de datos.
+              </span>
+            </div>
+          </section>
+
           {/* Banner Honestidad */}
           <div
-            className={`finding-row ${
+            className={`finding-row no-print ${
               result.honestAdvice === 'CAMBIAR' ? 'warning' : 'ok'
             }`}
             style={{ padding: 20 }}
@@ -397,7 +604,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           </div>
 
           {/* KPIs */}
-          <div className="grid-4">
+          <div className="grid-4 no-print">
             <div className="card">
               <div className="kpi-label">Gasto anual actual</div>
               <div className="kpi-value">{result.normalizedAnnualCurrentEur.toFixed(0)} €</div>
@@ -427,7 +634,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           </div>
 
           {/* Hallazgos forenses */}
-          <div className="card stack-md">
+          <div className="card stack-md no-print">
             <h3>Radiografía de sobrecostes detectados</h3>
             <div className="stack-sm">
               {result.findings.map((f) => (
@@ -449,7 +656,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           </div>
 
           {/* Ranking recomendado */}
-          <div className="card stack-md">
+          <div className="card stack-md no-print">
             <div className="row-between">
               <h3>Ranking transparente según tu consumo real</h3>
               <span className="text-muted">Ordenado por coste anual total con impuestos</span>
@@ -505,7 +712,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           </div>
 
           {/* Bloque de acción posterior: WhatsApp + Registrar Expediente + Volcar a B2B */}
-          <div className="grid-2">
+          <div className="grid-2 no-print">
             <form className="card stack-md" onSubmit={handleSaveExpediente}>
               <div>
                 <span className="section-eyebrow">Paso opcional · Tramitación o Guardián</span>

@@ -7,6 +7,7 @@ export type ActiveRoute =
   | 'auditor'
   | 'comparador'
   | 'calculadoras'
+  | 'guias'
   | 'b2b'
   | 'colaboradores'
   | 'partner';
@@ -23,6 +24,7 @@ const NAV_ITEMS: { id: ActiveRoute; label: string }[] = [
   { id: 'auditor', label: 'Auditor' },
   { id: 'comparador', label: 'Comparador' },
   { id: 'calculadoras', label: 'Calculadoras' },
+  { id: 'guias', label: 'Guías' },
   { id: 'b2b', label: 'Empresas' },
   { id: 'colaboradores', label: 'Colaboradores' },
   { id: 'partner', label: 'Partner' },

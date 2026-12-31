@@ -319,36 +319,178 @@ function addMonthsIso(dateIso, months) {
   return d.toISOString().slice(0, 10);
 }
 
-function buildPvpcCurve() {
+const SPANISH_FIXED_HOLIDAYS_MMDD = new Set([
+  '01-01', '01-06', '05-01', '08-15', '10-12', '11-01', '12-06', '12-08', '12-25',
+]);
+
+let pvpcCache = { dateKey: '', expiresAt: 0, data: null };
+
+function getMadridDateKey(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+function formatMadridDateLabel(now = new Date()) {
+  return now.toLocaleDateString('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function classify20TdPeriod(dateKey, hour) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const mmdd = dateKey.slice(5, 10);
+  const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  if (dow === 0 || dow === 6 || SPANISH_FIXED_HOLIDAYS_MMDD.has(mmdd)) {
+    return 'valle';
+  }
+  if (hour < 8) return 'valle';
+  if ((hour >= 10 && hour < 14) || (hour >= 18 && hour < 22)) return 'punta';
+  return 'llano';
+}
+
+function computeBest4hWindow(hours) {
+  if (!Array.isArray(hours) || hours.length < 4) return '02:00 – 06:00';
+  let bestStart = 0;
+  let bestSum = Number.POSITIVE_INFINITY;
+  for (let i = 0; i <= hours.length - 4; i += 1) {
+    const sum =
+      hours[i].priceEurKwh +
+      hours[i + 1].priceEurKwh +
+      hours[i + 2].priceEurKwh +
+      hours[i + 3].priceEurKwh;
+    if (sum < bestSum) {
+      bestSum = sum;
+      bestStart = i;
+    }
+  }
+  return `${String(bestStart).padStart(2, '0')}:00 – ${String(bestStart + 4).padStart(2, '0')}:00`;
+}
+
+function buildPvpcCurve(dateKey = getMadridDateKey()) {
   const baseProfile = [
     0.132, 0.125, 0.121, 0.119, 0.122, 0.129, 0.141, 0.155,
     0.205, 0.221, 0.289, 0.296, 0.282, 0.264, 0.218, 0.194,
     0.198, 0.228, 0.292, 0.304, 0.285, 0.269, 0.211, 0.154,
   ];
-  const hours = baseProfile.map((priceEurKwh, hour) => {
-    let period = 'llano';
-    if (hour < 8) period = 'valle';
-    else if ((hour >= 10 && hour < 14) || (hour >= 18 && hour < 22)) period = 'punta';
-    return { hour, priceEurKwh, period };
-  });
+  const hours = baseProfile.map((priceEurKwh, hour) => ({
+    hour,
+    priceEurKwh,
+    period: classify20TdPeriod(dateKey, hour),
+  }));
   const prices = hours.map((h) => h.priceEurKwh);
   const avgPrice = Number((prices.reduce((a, b) => a + b, 0) / prices.length).toFixed(3));
-  const minPrice = Math.min(...prices);
-  const maxPrice = Math.max(...prices);
-  const today = new Date().toLocaleDateString('es-ES', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+  const minPrice = Number(Math.min(...prices).toFixed(3));
+  const maxPrice = Number(Math.max(...prices).toFixed(3));
   return {
-    dateLabel: today,
+    dateLabel: formatMadridDateLabel(),
     sourceNote: 'Curva horaria orientativa PVPC 2.0TD (Península, sin impuestos)',
+    isLiveRee: false,
+    updatedAtLabel: new Date().toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }),
     avgPrice,
     minPrice,
     maxPrice,
-    bestHoursRange: '02:00 – 06:00',
+    bestHoursRange: computeBest4hWindow(hours),
     hours,
   };
+}
+
+async function fetchLiveReePvpc() {
+  const dateKey = getMadridDateKey();
+  if (pvpcCache.data && pvpcCache.dateKey === dateKey && Date.now() < pvpcCache.expiresAt) {
+    return pvpcCache.data;
+  }
+
+  const startedAt = performance.now();
+  try {
+    const url = `https://apidatos.ree.es/es/datos/mercados/precios-mercados-tiempo-real?start_date=${dateKey}T00:00&end_date=${dateKey}T23:59&time_trunc=hour`;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!response.ok) {
+      throw new Error(`REE HTTP ${response.status}`);
+    }
+    const json = await response.json();
+    const series = Array.isArray(json?.included)
+      ? json.included.find(
+          (item) =>
+            String(item?.id) === '1001' ||
+            /pvpc/i.test(String(item?.type || item?.attributes?.title || ''))
+        )
+      : null;
+    const rawValues = series?.attributes?.values;
+    if (!Array.isArray(rawValues) || rawValues.length < 20) {
+      throw new Error('Serie PVPC incompleta en respuesta REE');
+    }
+
+    const byHour = new Map();
+    for (const entry of rawValues) {
+      const dt = String(entry?.datetime || '');
+      const m = dt.match(/T(\d{2}):/);
+      const valMwh = Number(entry?.value);
+      if (!m || !Number.isFinite(valMwh)) continue;
+      const hour = Number(m[1]);
+      if (hour < 0 || hour > 23) continue;
+      byHour.set(hour, {
+        hour,
+        priceEurKwh: Number((valMwh / 1000).toFixed(4)),
+        period: classify20TdPeriod(dateKey, hour),
+      });
+    }
+
+    const hours = Array.from(byHour.values()).sort((a, b) => a.hour - b.hour);
+    if (hours.length < 20) {
+      throw new Error('Menos de 20 horas válidas tras normalizar REE');
+    }
+
+    const prices = hours.map((h) => h.priceEurKwh);
+    const avgPrice = Number((prices.reduce((a, b) => a + b, 0) / prices.length).toFixed(3));
+    const minPrice = Number(Math.min(...prices).toFixed(3));
+    const maxPrice = Number(Math.max(...prices).toFixed(3));
+
+    const data = {
+      dateLabel: formatMadridDateLabel(),
+      sourceNote: 'Datos oficiales Red Eléctrica (REE · ESIOS PVPC 2.0TD Península, sin impuestos)',
+      isLiveRee: true,
+      updatedAtLabel: new Date().toLocaleTimeString('es-ES', {
+        timeZone: 'Europe/Madrid',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      avgPrice,
+      minPrice,
+      maxPrice,
+      bestHoursRange: computeBest4hWindow(hours),
+      hours,
+    };
+
+    pvpcCache = {
+      dateKey,
+      expiresAt: Date.now() + 30 * 60 * 1000,
+      data,
+    };
+
+    emitMetric('ree.pvpc_fetch', 1, { outcome: 'success' });
+    emitMetric('ree.pvpc_duration_ms', Math.round(performance.now() - startedAt), { outcome: 'success' });
+    return data;
+  } catch {
+    const fallback = buildPvpcCurve(dateKey);
+    pvpcCache = {
+      dateKey,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+      data: fallback,
+    };
+    emitMetric('ree.pvpc_fetch', 1, { outcome: 'fallback' });
+    emitMetric('ree.pvpc_duration_ms', Math.round(performance.now() - startedAt), { outcome: 'fallback' });
+    return fallback;
+  }
 }
 
 function parseInvoiceText(text, fileName) {
@@ -507,8 +649,8 @@ app.post('/api/tariffs/reset', (_req, res) => {
   res.json(store.tariffs);
 });
 
-app.get('/api/pvpc-today', (_req, res) => {
-  res.json(buildPvpcCurve());
+app.get('/api/pvpc-today', async (_req, res) => {
+  res.json(await fetchLiveReePvpc());
 });
 
 app.post('/api/audit/pdf', upload.single('file'), async (req, res) => {
@@ -938,6 +1080,44 @@ app.put('/api/partner-settings', (req, res) => {
   };
   writeStore(store);
   res.json(store.partnerSettings);
+});
+
+app.get('/api/store/snapshot', (_req, res) => {
+  res.json({
+    version: '1.1',
+    exportedAt: new Date().toISOString(),
+    store: readStore(),
+  });
+});
+
+app.post('/api/store/restore', (req, res) => {
+  const current = readStore();
+  const incoming = req.body?.store || req.body || {};
+  const nextSettings = incoming.partnerSettings && typeof incoming.partnerSettings === 'object'
+    ? {
+        ...DEFAULT_PARTNER_SETTINGS,
+        ...current.partnerSettings,
+        partnerName: String(incoming.partnerSettings.partnerName || current.partnerSettings.partnerName || DEFAULT_PARTNER_SETTINGS.partnerName).slice(0, 120),
+        partnerSplitPercent: Math.max(10, Math.min(100, Number(incoming.partnerSettings.partnerSplitPercent ?? current.partnerSettings.partnerSplitPercent ?? 70))),
+        clawbackReservePercent: Math.max(0, Math.min(40, Number(incoming.partnerSettings.clawbackReservePercent ?? current.partnerSettings.clawbackReservePercent ?? 12))),
+        honestyThresholdEurYear: Math.max(0, Math.min(300, Number(incoming.partnerSettings.honestyThresholdEurYear ?? current.partnerSettings.honestyThresholdEurYear ?? 50))),
+        whatsappNumber: String(incoming.partnerSettings.whatsappNumber || current.partnerSettings.whatsappNumber || DEFAULT_PARTNER_SETTINGS.whatsappNumber).replace(/[^\d]/g, '').slice(0, 18),
+        defaultAdvisorName: String(incoming.partnerSettings.defaultAdvisorName || current.partnerSettings.defaultAdvisorName || DEFAULT_PARTNER_SETTINGS.defaultAdvisorName).slice(0, 80),
+        notes: String(incoming.partnerSettings.notes ?? current.partnerSettings.notes ?? '').slice(0, 400),
+      }
+    : current.partnerSettings;
+
+  const nextStore = {
+    tariffs: Array.isArray(incoming.tariffs) && incoming.tariffs.length > 0 ? incoming.tariffs : current.tariffs,
+    expedientes: Array.isArray(incoming.expedientes) ? incoming.expedientes : current.expedientes,
+    b2bInvoices: Array.isArray(incoming.b2bInvoices) ? incoming.b2bInvoices : current.b2bInvoices,
+    collaborators: Array.isArray(incoming.collaborators) ? incoming.collaborators : current.collaborators,
+    partnerSettings: nextSettings,
+  };
+
+  writeStore(nextStore);
+  emitMetric('store.snapshot_restored', 1, { outcome: 'success' });
+  res.json(nextStore);
 });
 
 // Estáticos en producción / vista previa unificada local
