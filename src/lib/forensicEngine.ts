@@ -1,4 +1,5 @@
 import { BRAND_CONFIG } from '../config/brand';
+import { INITIAL_ENTERPRISE_TELECOM_CATALOG } from '../data/b2bTelecomSeed';
 import {
   AnyTariff,
   AuditFinding,
@@ -7,11 +8,14 @@ import {
   AuditResult,
   ComboComparisonResult,
   ElectricityTariff,
+  EnterpriseTelecomEvaluation,
+  EnterpriseTelecomOption,
   FiscalRegime,
   GasTariff,
   PostalTaxInfo,
   TelecomTariff,
 } from '../types/domain';
+import { evaluateEnterpriseTelecom } from './b2bTelecomEngine';
 import { resolvePostalTaxInfo } from './spanishTaxAndGeo';
 
 export const METER_RENTAL_EUR_MONTH = 0.81;
@@ -210,7 +214,8 @@ export function computeBundleVsFreeCombo(
 export function runForensicAudit(
   input: AuditInput,
   catalog: AnyTariff[],
-  honestyThreshold = BRAND_CONFIG.defaults.honestyThresholdEurYear
+  honestyThreshold = BRAND_CONFIG.defaults.honestyThresholdEurYear,
+  enterpriseTelecomCatalog: EnterpriseTelecomOption[] = INITIAL_ENTERPRISE_TELECOM_CATALOG
 ): AuditResult {
   const taxInfo = resolvePostalTaxInfo(input.postalCode);
   const annualFactor = 365 / Math.max(15, Math.min(366, input.billingDays || 30));
@@ -221,6 +226,7 @@ export function runForensicAudit(
   let powerOptimizationSavingEur = 0;
   let vampireAnnualCostEur = 0;
   let reactiveAnnualPenaltyEur = 0;
+  let b2bTelecomEvaluations: EnterpriseTelecomEvaluation[] | undefined;
 
   if (input.source === 'datadis_csv' && input.hourlyRecordsCount) {
     const k1 = input.kwhP1 || 0;
@@ -422,48 +428,139 @@ export function runForensicAudit(
       });
     }
 
-    const eligibleTel = catalog.filter(
-      (t): t is TelecomTariff =>
-        t.vertical === 'teleco' &&
-        t.regionsAvailable.includes(taxInfo.regime) &&
-        (input.segment === 'empresa' ? true : t.segment === 'hogar') &&
-        t.mobileLines >= Math.min(2, minLines)
-    );
+    if (input.segment === 'empresa' && input.b2bTelecomProfile) {
+      const profile = {
+        ...input.b2bTelecomProfile,
+        postalCode: input.postalCode,
+        currentMonthlySpendWithTaxEur:
+          input.b2bTelecomProfile.currentMonthlySpendWithTaxEur ?? normalizedMonthlyCurrentEur,
+      };
+      b2bTelecomEvaluations = evaluateEnterpriseTelecom(enterpriseTelecomCatalog, profile);
+      const exactFull = b2bTelecomEvaluations.filter((e) => e.canComputeExactCost && e.meetsAllRequirements);
+      const pendingList = b2bTelecomEvaluations.filter((e) => !e.canComputeExactCost);
 
-    const origin = (input.currentOperator || '').toLowerCase();
-    recommendations = eligibleTel
-      .filter((t) => {
-        if (!t.antiOperatorOrigin || t.antiOperatorOrigin.length === 0) return true;
-        return t.antiOperatorOrigin.some((op) => origin.includes(op.toLowerCase()));
-      })
-      .map((t) => {
-        const real = estimateTelecomReal12MonthsEur(t, taxInfo);
-        const saving = Number((normalizedAnnualCurrentEur - real.annualTotalWithTax).toFixed(2));
-        return {
-          tariffId: t.id,
-          provider: t.provider,
-          name: `${t.name} (${real.realMonthlyWithTax.toFixed(2)} €/mes real 12m)`,
-          estimatedAnnualCostEur: real.annualTotalWithTax,
-          estimatedMonthlyCostEur: real.realMonthlyWithTax,
-          estimatedAnnualSavingEur: saving,
-          isReferenceNoCommission: t.isReferenceNoCommission,
-          estimatedChannelCommissionEur: t.estimatedChannelCommissionEur,
-          clawbackMonths: t.clawbackMonths,
-          permanenceMonths: t.permanenceMonths,
-          badge: t.antiOperatorOrigin?.length
-            ? 'Oferta Anti-Operador'
-            : t.isReferenceNoCommission
-              ? 'Referencia Sin Comisión'
-              : t.permanenceMonths === 0
-                ? 'Sin Permanencia'
-                : `Permanencia ${t.permanenceMonths}m`,
-        };
-      })
-      .sort((a, b) => a.estimatedAnnualCostEur - b.estimatedAnnualCostEur)
-      .slice(0, 5);
+      if (profile.needsFixedIpOrBackup) {
+        findings.push({
+          id: 'b2b-fixed-ip-quote',
+          severity: 'warning',
+          title: 'IP fija / backup 4G-5G requieren cotización privada de operador',
+          description:
+            'Las tarifas públicas verificadas de bajo coste (ej. O2) no incluyen SLA empresarial, IP fija estática ni backup 4G/5G automático. Las alternativas corporativas aparecen marcadas como presupuesto pendiente.',
+          estimatedAnnualImpactEur: 0,
+        });
+      }
+
+      if (profile.needsCentralitaVoip || profile.needsAiReception || profile.needsCrmAndTickets || profile.needsCallRecording) {
+        findings.push({
+          id: 'b2b-third-party-pbx-note',
+          severity: 'ok',
+          title: 'Centralita VoIP, grabación e IA de proveedores terceros comparables',
+          description:
+            'Las funciones de centralita virtual, recepción de llamadas por IA, transcripción y CRM se evalúan como servicios/complementos de terceros (no son una centralita ni IA propia de FacturaEscudo). Revisa el RGPD si grabas llamadas.',
+          estimatedAnnualImpactEur: 0,
+        });
+      }
+
+      if (pendingList.length > 0) {
+        findings.push({
+          id: 'b2b-pending-quotes',
+          severity: 'warning',
+          title: `${pendingList.length} alternativa(s) B2B pendiente(s) de cotización real`,
+          description:
+            'No inventamos precios ni ahorros en soluciones sin tarifario público cerrado. Completa sus importes en Panel Partner → Teleco Empresas B2B tras recibir oferta firmada.',
+          estimatedAnnualImpactEur: 0,
+        });
+      }
+
+      if (exactFull.length === 0) {
+        findings.push({
+          id: 'b2b-no-full-verified-match',
+          severity: 'warning',
+          title: 'Sin tarifa pública cerrada que cubra todos los requisitos marcados',
+          description:
+            'Algunas soluciones solo cubren parte de las prestaciones o requieren presupuesto privado. Se muestran abajo con sus carencias explícitas sin inflar ahorros.',
+          estimatedAnnualImpactEur: 0,
+        });
+      }
+
+      recommendations = b2bTelecomEvaluations
+        .filter((ev) => ev.canComputeExactCost && ev.totalMonthlyWithTaxEur !== null && ev.year1TotalWithTaxEur !== null)
+        .slice(0, 5)
+        .map((ev) => ({
+          tariffId: ev.id,
+          provider: ev.providersLabel,
+          name: `${ev.title} (${ev.effectiveMonthlyYear1WithTaxEur!.toFixed(2)} €/m real año 1)`,
+          estimatedAnnualCostEur: ev.year1TotalWithTaxEur!,
+          estimatedMonthlyCostEur: ev.effectiveMonthlyYear1WithTaxEur!,
+          estimatedAnnualSavingEur: ev.annualSavingWithTaxEur ?? 0,
+          isReferenceNoCommission: ev.isReferenceNoCommission,
+          estimatedChannelCommissionEur: ev.estimatedChannelCommissionEur,
+          clawbackMonths: ev.clawbackMonths,
+          permanenceMonths: ev.permanenceMonths,
+          badge:
+            ev.verificationStatus === 'verificado_publico'
+              ? ev.meetsAllRequirements
+                ? 'Precio público verificado'
+                : 'Verificado (parcial)'
+              : 'Ejemplo sintético',
+        }));
+    } else {
+      const eligibleTel = catalog.filter(
+        (t): t is TelecomTariff =>
+          t.vertical === 'teleco' &&
+          t.regionsAvailable.includes(taxInfo.regime) &&
+          (input.segment === 'empresa' ? true : t.segment === 'hogar') &&
+          t.mobileLines >= Math.min(2, minLines)
+      );
+
+      const origin = (input.currentOperator || '').toLowerCase();
+      recommendations = eligibleTel
+        .filter((t) => {
+          if (!t.antiOperatorOrigin || t.antiOperatorOrigin.length === 0) return true;
+          return t.antiOperatorOrigin.some((op) => origin.includes(op.toLowerCase()));
+        })
+        .map((t) => {
+          const real = estimateTelecomReal12MonthsEur(t, taxInfo);
+          const saving = Number((normalizedAnnualCurrentEur - real.annualTotalWithTax).toFixed(2));
+          return {
+            tariffId: t.id,
+            provider: t.provider,
+            name: `${t.name} (${real.realMonthlyWithTax.toFixed(2)} €/mes real 12m)`,
+            estimatedAnnualCostEur: real.annualTotalWithTax,
+            estimatedMonthlyCostEur: real.realMonthlyWithTax,
+            estimatedAnnualSavingEur: saving,
+            isReferenceNoCommission: t.isReferenceNoCommission,
+            estimatedChannelCommissionEur: t.estimatedChannelCommissionEur,
+            clawbackMonths: t.clawbackMonths,
+            permanenceMonths: t.permanenceMonths,
+            badge: t.antiOperatorOrigin?.length
+              ? 'Oferta Anti-Operador'
+              : t.isReferenceNoCommission
+                ? 'Referencia Sin Comisión'
+                : t.permanenceMonths === 0
+                  ? 'Sin Permanencia'
+                  : `Permanencia ${t.permanenceMonths}m`,
+          };
+        })
+        .sort((a, b) => a.estimatedAnnualCostEur - b.estimatedAnnualCostEur)
+        .slice(0, 5);
+    }
   }
 
-  const bestOffer = recommendations[0];
+  let bestOffer: AuditRecommendation | undefined = recommendations[0];
+  if (b2bTelecomEvaluations) {
+    const verifiedMatch = b2bTelecomEvaluations.find(
+      (ev) =>
+        ev.canComputeExactCost &&
+        ev.meetsAllRequirements &&
+        ev.verificationStatus === 'verificado_publico' &&
+        ev.year1TotalWithTaxEur !== null &&
+        ev.effectiveMonthlyYear1WithTaxEur !== null
+    );
+    bestOffer = verifiedMatch
+      ? recommendations.find((r) => r.tariffId === verifiedMatch.id)
+      : undefined;
+  }
   const bestAnnualOfferEur = bestOffer ? bestOffer.estimatedAnnualCostEur : normalizedAnnualCurrentEur;
   const bestAnnualSavingEur = bestOffer ? Math.max(0, bestOffer.estimatedAnnualSavingEur) : 0;
 
@@ -481,6 +578,10 @@ export function runForensicAudit(
   if (input.hasBonoSocial) {
     honestAdvice = 'NO_CAMBIAR_BONO_SOCIAL';
     honestReason = 'Tienes Bono Social activo. Preferimos perder una comisión antes que hacerte perder tu descuento oficial del Gobierno.';
+  } else if (!bestOffer && b2bTelecomEvaluations) {
+    honestAdvice = 'NO_CAMBIAR_YA_OPTIMO';
+    honestReason =
+      'No existe todavía ninguna oferta con precio público cerrado para este perfil empresarial; los resultados requieren cotización privada real antes de estimar ahorro.';
   } else if (bestAnnualSavingEur < honestyThreshold && vampireAnnualCostEur < honestyThreshold) {
     honestAdvice = 'NO_CAMBIAR_YA_OPTIMO';
     honestReason = `Tu contrato actual ya es muy competitivo: el ahorro máximo detectado (${bestAnnualSavingEur.toFixed(0)} €/año) no supera nuestro umbral honesto de ${honestyThreshold} €/año. No te recomendamos cambiarte hoy.`;
@@ -520,6 +621,7 @@ export function runForensicAudit(
     honestReason,
     findings,
     recommendations,
+    b2bTelecomEvaluations,
     extractedNotice: sourceLabels[input.source],
   };
 }

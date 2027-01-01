@@ -6,6 +6,7 @@ import {
   Download,
   FileSpreadsheet,
   MessageCircle,
+  Network,
   Plus,
   RotateCcw,
   Save,
@@ -18,12 +19,16 @@ import { api } from '../lib/api';
 import {
   AnyTariff,
   ElectricityTariff,
+  EnterpriseTelecomCategory,
+  EnterpriseTelecomOption,
   Expediente,
   ExpedienteStatus,
   GasTariff,
   PartnerSettings,
+  PriceVerificationStatus,
   ReconciliationReport,
   StoreData,
+  TaxPriceBasis,
   TelecomTariff,
   Vertical,
 } from '../types/domain';
@@ -31,6 +36,7 @@ import {
 interface PartnerBackofficeViewProps {
   expedientes: Expediente[];
   tariffs: AnyTariff[];
+  enterpriseTelecom: EnterpriseTelecomOption[];
   settings: PartnerSettings;
   onSettingsUpdated: (next: PartnerSettings) => void;
   onExpedienteCreated: (exp: Expediente) => void;
@@ -40,6 +46,9 @@ interface PartnerBackofficeViewProps {
   onTariffUpdated: (tariff: AnyTariff) => void;
   onTariffCreated: (tariff: AnyTariff) => void;
   onTariffsReset: (list: AnyTariff[]) => void;
+  onEnterpriseTelecomUpdated: (item: EnterpriseTelecomOption) => void;
+  onEnterpriseTelecomCreated: (item: EnterpriseTelecomOption) => void;
+  onEnterpriseTelecomReset: (list: EnterpriseTelecomOption[]) => void;
   onStoreRestored: (data: StoreData) => void;
   onNotify: (msg: string) => void;
 }
@@ -58,14 +67,15 @@ const STATUS_META: Record<ExpedienteStatus, { label: string; tagClass: string }>
 const SAMPLE_SETTLEMENT_CSV = `CUPS_O_LINEA;PROVEEDOR;IMPORTE_BRUTO;ESTADO
 ES0021000045678901ZZ;Imagina Energía;75,00;ACTIVO
 ES0022000098765432XY;Factor Energía;740,00;ACTIVO
-930001122 · 3 líneas;MásMóvil Negocios;0,00;BAJA_ANTICIPADA
+930001122 · 3 líneas;Operador Pyme (Demo Sintética);0,00;BAJA_ANTICIPADA
 ES0031999988887777ZZ;Endesa;82,50;ACTIVO`;
 
-type PartnerTab = 'cartera' | 'conciliador' | 'catalogo';
+type PartnerTab = 'cartera' | 'conciliador' | 'catalogo' | 'teleco_b2b';
 
 export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   expedientes,
   tariffs,
+  enterpriseTelecom,
   settings,
   onSettingsUpdated,
   onExpedienteCreated,
@@ -75,6 +85,9 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   onTariffUpdated,
   onTariffCreated,
   onTariffsReset,
+  onEnterpriseTelecomUpdated,
+  onEnterpriseTelecomCreated,
+  onEnterpriseTelecomReset,
   onStoreRestored,
   onNotify,
 }) => {
@@ -107,6 +120,34 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   const [ntName, setNtName] = useState('');
   const [ntPrice, setNtPrice] = useState('0.119');
   const [ntComm, setNtComm] = useState('80');
+
+  // Gestor Telecomunicaciones Empresariales B2B
+  const [b2bStatusFilter, setB2bStatusFilter] = useState<'TODAS' | PriceVerificationStatus>('TODAS');
+  const [b2bEdits, setB2bEdits] = useState<Record<string, {
+    baseMonthlyEur?: string;
+    setupFeePerSiteEur?: string;
+    perExtensionEurMonth?: string;
+    extraAiMinuteEur?: string;
+    permanenceMonths?: string;
+    verificationStatus?: PriceVerificationStatus;
+    sourceLabel?: string;
+    sourceUrl?: string;
+    estimatedChannelCommissionEur?: string;
+  }>>({});
+  const [showNewB2b, setShowNewB2b] = useState(false);
+  const [nbCategory, setNbCategory] = useState<EnterpriseTelecomCategory>('paquete_integral');
+  const [nbStatus, setNbStatus] = useState<PriceVerificationStatus>('ejemplo_sintetico');
+  const [nbBasis, setNbBasis] = useState<TaxPriceBasis>('sin_impuestos');
+  const [nbProvider, setNbProvider] = useState('');
+  const [nbName, setNbName] = useState('');
+  const [nbBase, setNbBase] = useState('');
+  const [nbSetup, setNbSetup] = useState('0');
+  const [nbExtPrice, setNbExtPrice] = useState('');
+  const [nbAiMinPrice, setNbAiMinPrice] = useState('');
+  const [nbPerm, setNbPerm] = useState('12');
+  const [nbSourceLabel, setNbSourceLabel] = useState('Pendiente de cotización o plantilla interna');
+  const [nbSourceUrl, setNbSourceUrl] = useState('');
+  const [nbComm, setNbComm] = useState('0');
 
   const filtered = useMemo(
     () => (statusFilter === 'TODOS' ? expedientes : expedientes.filter((e) => e.status === statusFilter)),
@@ -396,6 +437,152 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
     }
   };
 
+  const filteredB2bTelecom = useMemo(
+    () =>
+      b2bStatusFilter === 'TODAS'
+        ? enterpriseTelecom
+        : enterpriseTelecom.filter((it) => it.verificationStatus === b2bStatusFilter),
+    [enterpriseTelecom, b2bStatusFilter]
+  );
+
+  const parseNullableNumber = (raw?: string): number | null | undefined => {
+    if (raw === undefined) return undefined;
+    const trimmed = raw.trim().replace(',', '.');
+    if (trimmed === '') return null;
+    const num = Number.parseFloat(trimmed);
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  };
+
+  const handleSaveB2bInline = async (item: EnterpriseTelecomOption) => {
+    const draft = b2bEdits[item.id];
+    if (!draft) {
+      onNotify(`Sin cambios pendientes en «${item.provider}».`);
+      return;
+    }
+    const patch: Partial<EnterpriseTelecomOption> = {};
+    if (draft.baseMonthlyEur !== undefined) patch.baseMonthlyEur = parseNullableNumber(draft.baseMonthlyEur) ?? null;
+    if (draft.setupFeePerSiteEur !== undefined) patch.setupFeePerSiteEur = parseNullableNumber(draft.setupFeePerSiteEur) ?? null;
+    if (draft.perExtensionEurMonth !== undefined) patch.perExtensionEurMonth = parseNullableNumber(draft.perExtensionEurMonth) ?? null;
+    if (draft.extraAiMinuteEur !== undefined) patch.extraAiMinuteEur = parseNullableNumber(draft.extraAiMinuteEur) ?? null;
+    if (draft.permanenceMonths !== undefined) patch.permanenceMonths = Math.max(0, Number(draft.permanenceMonths) || 0);
+    if (draft.verificationStatus !== undefined) patch.verificationStatus = draft.verificationStatus;
+    if (draft.sourceLabel !== undefined) patch.sourceLabel = draft.sourceLabel.trim() || item.sourceLabel;
+    if (draft.sourceUrl !== undefined) patch.sourceUrl = draft.sourceUrl.trim() || undefined;
+    if (draft.estimatedChannelCommissionEur !== undefined) {
+      patch.estimatedChannelCommissionEur = Math.max(0, Number(draft.estimatedChannelCommissionEur) || 0);
+    }
+
+    // Si se marca verificado_publico o ejemplo_sintetico con precio, actualizamos billingModel si estaba en bajo_presupuesto
+    if (
+      patch.verificationStatus &&
+      patch.verificationStatus !== 'presupuesto_pendiente' &&
+      item.billingModel === 'bajo_presupuesto'
+    ) {
+      patch.billingModel = 'por_cuenta';
+    }
+
+    try {
+      const updated = await api.updateEnterpriseTelecom(item.id, patch);
+      onEnterpriseTelecomUpdated(updated);
+      setB2bEdits((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      onNotify(`Ficha B2B «${updated.provider} · ${updated.name}» actualizada.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando opción B2B');
+    }
+  };
+
+  const handleCreateB2b = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nbProvider.trim() || !nbName.trim()) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const isPending = nbStatus === 'presupuesto_pendiente';
+    const baseNum = isPending ? null : (parseNullableNumber(nbBase) ?? null);
+    const setupNum = isPending ? null : (parseNullableNumber(nbSetup) ?? 0);
+    const extNum = isPending ? null : (parseNullableNumber(nbExtPrice) ?? null);
+    const aiNum = isPending ? null : (parseNullableNumber(nbAiMinPrice) ?? null);
+
+    const payload: EnterpriseTelecomOption = {
+      id: `b2b-custom-${Date.now().toString(36)}`,
+      category: nbCategory,
+      provider: nbProvider.trim(),
+      name: nbName.trim(),
+      verificationStatus: nbStatus,
+      priceBasis: nbBasis,
+      verifiedAt: today,
+      sourceLabel: nbSourceLabel.trim() || 'Alta manual Partner',
+      sourceUrl: nbSourceUrl.trim() || undefined,
+      wholesaleNetworks: ['Movistar', 'Orange'],
+      regionsAvailable: ['PENINSULA', 'BALEARES', 'CANARIAS', 'CEUTA', 'MELILLA'],
+      permanenceMonths: Math.max(0, Number(nbPerm) || 0),
+      fiberMbps: nbCategory === 'centralita_voip_ia' ? 0 : 1000,
+      includedSites: nbCategory === 'centralita_voip_ia' ? 0 : 1,
+      extraSiteFiberEurMonth: isPending ? null : nbCategory === 'centralita_voip_ia' ? null : 30,
+      setupFeePerSiteEur: setupNum,
+      includedMobileLines: nbCategory === 'centralita_voip_ia' ? 0 : 1,
+      mobileDataLabel: nbCategory === 'centralita_voip_ia' ? 'Solo centralita VoIP/IA' : 'Configurable según presupuesto',
+      extraMobileLineEurMonth: isPending ? null : nbCategory === 'centralita_voip_ia' ? null : 8,
+      billingModel: isPending ? 'bajo_presupuesto' : 'por_cuenta',
+      minExtensions: nbCategory === 'conectividad_movil' ? 0 : 1,
+      includedExtensions: nbCategory === 'conectividad_movil' ? 0 : 3,
+      baseMonthlyEur: baseNum,
+      perExtensionEurMonth: extNum,
+      includedGeographicNumbers: 1,
+      extraGeographicNumberEurMonth: isPending ? null : 2.5,
+      includedOutboundMinutesLabel: 'Según condiciones de ficha',
+      recordingAddonEurMonth: 0,
+      aiReceptionAddonEurMonth: 0,
+      includedAiMinutesMonth: 0,
+      extraAiMinuteEur: aiNum,
+      crmAddonPerUserEurMonth: 0,
+      features: {
+        portabilityIncluded: true,
+        multiSiteCapable: true,
+        fixedIpAvailable: nbCategory === 'centralita_voip_ia' ? 'no_disponible' : 'opcional_extra',
+        backup4g5g: nbCategory === 'centralita_voip_ia' ? 'no_disponible' : 'opcional_extra',
+        voipPbx: nbCategory !== 'conectividad_movil',
+        geographicNumbers: true,
+        ivrAndQueues: nbCategory !== 'conectividad_movil',
+        schedulesAndForwarding: nbCategory !== 'conectividad_movil',
+        callRecording: nbCategory === 'conectividad_movil' ? 'no_disponible' : 'opcional_extra',
+        analyticsReports: nbCategory !== 'conectividad_movil',
+        aiCallReception: nbCategory === 'conectividad_movil' ? 'no_disponible' : 'opcional_extra',
+        aiTranscriptionSummary: nbCategory === 'conectividad_movil' ? 'no_disponible' : 'opcional_extra',
+        crmAndTickets: nbCategory === 'conectividad_movil' ? 'no_disponible' : 'opcional_extra',
+        crmIntegrationsList: [],
+        callLogExport: nbCategory !== 'conectividad_movil',
+      },
+      exclusions: [
+        isPending
+          ? 'Pendiente de cotización real firmada; no computa ahorro.'
+          : 'Alta personalizada en Panel Partner: revisa vigencia y fuente antes de presentar al cliente.',
+      ],
+      notes: 'Ficha creada desde Panel Partner → Teleco Empresas B2B.',
+      isReferenceNoCommission: Number(nbComm) <= 0,
+      estimatedChannelCommissionEur: Math.max(0, Number(nbComm) || 0),
+      clawbackMonths: 9,
+      updatedAt: today,
+    };
+
+    try {
+      const created = await api.createEnterpriseTelecom(payload);
+      onEnterpriseTelecomCreated(created);
+      onNotify(`Opción B2B «${created.provider}» añadida al catálogo.`);
+      setShowNewB2b(false);
+      setNbProvider('');
+      setNbName('');
+      setNbBase('');
+      setNbExtPrice('');
+      setNbAiMinPrice('');
+      setNbSourceUrl('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error creando opción B2B');
+    }
+  };
+
   const handleBackupJson = async () => {
     try {
       const snapshot = await api.exportStoreSnapshot();
@@ -620,6 +807,17 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
         >
           <Database size={16} />
           Editor de Tarifas ({tariffs.length})
+        </button>
+        <button
+          id="partner-tab-teleco-b2b"
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'teleco_b2b'}
+          className={`tab-btn ${subTab === 'teleco_b2b' ? 'active' : ''}`}
+          onClick={() => setSubTab('teleco_b2b')}
+        >
+          <Network size={16} />
+          Teleco Empresas B2B ({enterpriseTelecom.length})
         </button>
       </div>
 
@@ -1125,6 +1323,378 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
                           type="button"
                           className="btn btn-secondary btn-sm"
                           onClick={() => void handleSaveTariffInline(t)}
+                        >
+                          <Save size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: CATÁLOGO EDITABLE DE TELECOMUNICACIONES EMPRESARIALES B2B */}
+      {subTab === 'teleco_b2b' && (
+        <div className="stack-md" role="tabpanel" aria-label="Catálogo editable de telecomunicaciones empresariales">
+          <div className="finding-row ok">
+            <div className="text-secondary" style={{ fontSize: '0.86rem' }}>
+              <strong>Separación de fuentes:</strong> edita aquí los costes de alta, cuotas fijas, precio por extensión,
+              minutos IA, permanencia y fuente de cada oferta B2B. Dejar un campo numérico vacío lo mantiene en{' '}
+              <strong>sin cotizar</strong> para que el comparador no invente ahorros.
+            </div>
+          </div>
+
+          <div className="row-between">
+            <div className="chip-row" role="group" aria-label="Filtrar por estado de verificación">
+              {([
+                { id: 'TODAS', label: `Todas (${enterpriseTelecom.length})` },
+                { id: 'verificado_publico', label: 'Verificado público' },
+                { id: 'presupuesto_pendiente', label: 'Presupuesto pendiente' },
+                { id: 'ejemplo_sintetico', label: 'Ejemplo sintético' },
+              ] as const).map((st) => (
+                <button
+                  key={st.id}
+                  id={`b2b-filter-${st.id}`}
+                  type="button"
+                  className={`chip ${b2bStatusFilter === st.id ? 'active' : ''}`}
+                  onClick={() => setB2bStatusFilter(st.id)}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <div className="row-wrap">
+              <button
+                id="b2b-catalog-new-toggle"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setShowNewB2b((prev) => !prev)}
+              >
+                <Plus size={14} />
+                Nueva ficha B2B
+              </button>
+              <button
+                id="b2b-catalog-reset-btn"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  void api.resetEnterpriseTelecom().then((list) => {
+                    onEnterpriseTelecomReset(list);
+                    setB2bEdits({});
+                    onNotify('Catálogo de Teleco Empresas B2B restaurado a la base verificada.');
+                  });
+                }}
+              >
+                <RotateCcw size={14} />
+                Restaurar catálogo B2B
+              </button>
+            </div>
+          </div>
+
+          {showNewB2b && (
+            <form className="card stack-md" onSubmit={handleCreateB2b}>
+              <h3>Añadir ficha de telecomunicaciones empresariales</h3>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="nb-category">Categoría</label>
+                  <select
+                    id="nb-category"
+                    className="select"
+                    value={nbCategory}
+                    onChange={(e) => setNbCategory(e.target.value as EnterpriseTelecomCategory)}
+                  >
+                    <option value="paquete_integral">Paquete integral (Fibra + Móvil + VoIP)</option>
+                    <option value="conectividad_movil">Solo conectividad y líneas móviles</option>
+                    <option value="centralita_voip_ia">Solo centralita VoIP / IA tercero</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-status">Estado de verificación</label>
+                  <select
+                    id="nb-status"
+                    className="select"
+                    value={nbStatus}
+                    onChange={(e) => setNbStatus(e.target.value as PriceVerificationStatus)}
+                  >
+                    <option value="ejemplo_sintetico">Ejemplo sintético (editable)</option>
+                    <option value="presupuesto_pendiente">Presupuesto pendiente (sin precio)</option>
+                    <option value="verificado_publico">Precio público verificado</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-basis">Base fiscal del precio</label>
+                  <select
+                    id="nb-basis"
+                    className="select"
+                    value={nbBasis}
+                    onChange={(e) => setNbBasis(e.target.value as TaxPriceBasis)}
+                  >
+                    <option value="sin_impuestos">Sin impuestos (base neta B2B)</option>
+                    <option value="iva_21_incluido">IVA 21% incluido</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-provider">Proveedor / Etiqueta *</label>
+                  <input
+                    id="nb-provider"
+                    className="input"
+                    required
+                    value={nbProvider}
+                    onChange={(e) => setNbProvider(e.target.value)}
+                    placeholder="Ej. Oferta privada operador (pendiente)"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-name">Nombre de la solución *</label>
+                  <input
+                    id="nb-name"
+                    className="input"
+                    required
+                    value={nbName}
+                    onChange={(e) => setNbName(e.target.value)}
+                    placeholder="Ej. Pack Pyme 3 sedes + VoIP"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-base">Cuota fija base (€/mes)</label>
+                  <input
+                    id="nb-base"
+                    className="input mono"
+                    value={nbBase}
+                    disabled={nbStatus === 'presupuesto_pendiente'}
+                    onChange={(e) => setNbBase(e.target.value)}
+                    placeholder="Vacío = sin cotizar"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-setup">Coste alta / sede (€)</label>
+                  <input
+                    id="nb-setup"
+                    className="input mono"
+                    value={nbSetup}
+                    disabled={nbStatus === 'presupuesto_pendiente'}
+                    onChange={(e) => setNbSetup(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-ext-price">Precio / extensión (€/mes)</label>
+                  <input
+                    id="nb-ext-price"
+                    className="input mono"
+                    value={nbExtPrice}
+                    disabled={nbStatus === 'presupuesto_pendiente'}
+                    onChange={(e) => setNbExtPrice(e.target.value)}
+                    placeholder="Vacío = sin cotizar"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-ai-min">Precio min. IA extra (€/min)</label>
+                  <input
+                    id="nb-ai-min"
+                    className="input mono"
+                    value={nbAiMinPrice}
+                    disabled={nbStatus === 'presupuesto_pendiente'}
+                    onChange={(e) => setNbAiMinPrice(e.target.value)}
+                    placeholder="Ej. 0.07"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-perm">Permanencia (meses)</label>
+                  <input
+                    id="nb-perm"
+                    type="number"
+                    min={0}
+                    max={48}
+                    className="input tabular"
+                    value={nbPerm}
+                    onChange={(e) => setNbPerm(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-source-label">Fuente / vigencia</label>
+                  <input
+                    id="nb-source-label"
+                    className="input"
+                    value={nbSourceLabel}
+                    onChange={(e) => setNbSourceLabel(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-source-url">URL fuente oficial (opcional)</label>
+                  <input
+                    id="nb-source-url"
+                    type="url"
+                    className="input"
+                    value={nbSourceUrl}
+                    onChange={(e) => setNbSourceUrl(e.target.value)}
+                    placeholder="https://..."
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="nb-comm">Comisión bruta canal (€)</label>
+                  <input
+                    id="nb-comm"
+                    type="number"
+                    min={0}
+                    className="input tabular"
+                    value={nbComm}
+                    onChange={(e) => setNbComm(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowNewB2b(false)}>
+                  Cancelar
+                </button>
+                <button id="nb-submit-btn" type="submit" className="btn btn-primary">
+                  Añadir ficha B2B
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Proveedor y solución</th>
+                  <th>Estado / Fuente</th>
+                  <th>Base (€/m)</th>
+                  <th>Alta (€)</th>
+                  <th>Ext. (€/m)</th>
+                  <th>IA (€/min)</th>
+                  <th>Perm. (m)</th>
+                  <th>Comis. (€)</th>
+                  <th>Guardar</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredB2bTelecom.map((item) => {
+                  const ed = b2bEdits[item.id] || {};
+                  const patchDraft = (patch: Partial<typeof ed>) =>
+                    setB2bEdits((prev) => ({
+                      ...prev,
+                      [item.id]: { ...(prev[item.id] || {}), ...patch },
+                    }));
+                  return (
+                    <tr key={item.id}>
+                      <td style={{ minWidth: 210 }}>
+                        <div className="fw-bold">{item.provider}</div>
+                        <div className="text-muted" style={{ fontSize: '0.78rem' }}>{item.name}</div>
+                        <div className="row-wrap" style={{ marginTop: 4, gap: 4 }}>
+                          <span className="tag tag-neutral">{item.category}</span>
+                          <span className="tag tag-neutral">
+                            {item.priceBasis === 'iva_21_incluido' ? 'IVA 21% incl.' : 'Sin imp.'}
+                          </span>
+                        </div>
+                      </td>
+                      <td style={{ minWidth: 210 }}>
+                        <div className="stack-sm" style={{ gap: 5 }}>
+                          <select
+                            aria-label={`Estado de verificación de ${item.id}`}
+                            className="select"
+                            style={{ padding: '5px 7px', fontSize: '0.78rem' }}
+                            value={ed.verificationStatus ?? item.verificationStatus}
+                            onChange={(e) =>
+                              patchDraft({ verificationStatus: e.target.value as PriceVerificationStatus })
+                            }
+                          >
+                            <option value="verificado_publico">verificado_publico</option>
+                            <option value="presupuesto_pendiente">presupuesto_pendiente</option>
+                            <option value="ejemplo_sintetico">ejemplo_sintetico</option>
+                          </select>
+                          <input
+                            aria-label={`Fuente de ${item.id}`}
+                            className="input"
+                            style={{ padding: '5px 7px', fontSize: '0.76rem' }}
+                            value={ed.sourceLabel ?? item.sourceLabel}
+                            onChange={(e) => patchDraft({ sourceLabel: e.target.value })}
+                            placeholder="Fuente"
+                          />
+                          <input
+                            aria-label={`URL fuente de ${item.id}`}
+                            className="input"
+                            style={{ padding: '5px 7px', fontSize: '0.74rem' }}
+                            value={ed.sourceUrl ?? (item.sourceUrl || '')}
+                            onChange={(e) => patchDraft({ sourceUrl: e.target.value })}
+                            placeholder="https://..."
+                          />
+                          <span className="mono text-muted" style={{ fontSize: '0.7rem' }}>
+                            Vigencia: {item.verifiedAt}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Cuota base de ${item.id}`}
+                          className="input mono"
+                          style={{ width: 82, padding: '5px 6px' }}
+                          placeholder="null"
+                          value={ed.baseMonthlyEur ?? (item.baseMonthlyEur === null ? '' : String(item.baseMonthlyEur))}
+                          onChange={(e) => patchDraft({ baseMonthlyEur: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Coste alta de ${item.id}`}
+                          className="input mono"
+                          style={{ width: 72, padding: '5px 6px' }}
+                          placeholder="null"
+                          value={ed.setupFeePerSiteEur ?? (item.setupFeePerSiteEur === null ? '' : String(item.setupFeePerSiteEur))}
+                          onChange={(e) => patchDraft({ setupFeePerSiteEur: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Precio por extensión de ${item.id}`}
+                          className="input mono"
+                          style={{ width: 72, padding: '5px 6px' }}
+                          placeholder="null"
+                          value={ed.perExtensionEurMonth ?? (item.perExtensionEurMonth === null ? '' : String(item.perExtensionEurMonth))}
+                          onChange={(e) => patchDraft({ perExtensionEurMonth: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Precio minuto IA de ${item.id}`}
+                          className="input mono"
+                          style={{ width: 72, padding: '5px 6px' }}
+                          placeholder="null"
+                          value={ed.extraAiMinuteEur ?? (item.extraAiMinuteEur === null ? '' : String(item.extraAiMinuteEur))}
+                          onChange={(e) => patchDraft({ extraAiMinuteEur: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Permanencia de ${item.id}`}
+                          type="number"
+                          min={0}
+                          className="input tabular"
+                          style={{ width: 64, padding: '5px 6px' }}
+                          value={ed.permanenceMonths ?? String(item.permanenceMonths)}
+                          onChange={(e) => patchDraft({ permanenceMonths: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Comisión B2B de ${item.id}`}
+                          type="number"
+                          min={0}
+                          className="input tabular"
+                          style={{ width: 72, padding: '5px 6px' }}
+                          value={ed.estimatedChannelCommissionEur ?? String(item.estimatedChannelCommissionEur)}
+                          onChange={(e) => patchDraft({ estimatedChannelCommissionEur: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          aria-label={`Guardar ${item.id}`}
+                          onClick={() => void handleSaveB2bInline(item)}
                         >
                           <Save size={14} />
                         </button>

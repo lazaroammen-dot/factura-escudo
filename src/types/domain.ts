@@ -129,6 +129,7 @@ export interface AuditInput {
   currentOperator?: string;
   orphanLinesCount?: number;
   orphanLineMonthlyEur?: number;
+  b2bTelecomProfile?: B2BTelecomRequirements;
   // Factura total
   currentTotalEurPeriod: number;
 }
@@ -171,6 +172,7 @@ export interface AuditResult {
   honestReason: string;
   findings: AuditFinding[];
   recommendations: AuditRecommendation[];
+  b2bTelecomEvaluations?: EnterpriseTelecomEvaluation[];
   extractedNotice: string;
 }
 
@@ -321,6 +323,7 @@ export interface StoreData {
   b2bInvoices: B2BInvoiceRecord[];
   collaborators: Collaborator[];
   partnerSettings: PartnerSettings;
+  enterpriseTelecom?: EnterpriseTelecomOption[];
 }
 
 export interface StoreSnapshot {
@@ -361,4 +364,134 @@ export interface ComparatorPreset {
   hasSolar?: boolean;
   surplusKwhMonth?: number;
   postalCode?: string;
+}
+
+export type PriceVerificationStatus =
+  | 'verificado_publico'
+  | 'presupuesto_pendiente'
+  | 'ejemplo_sintetico';
+
+export type TaxPriceBasis = 'sin_impuestos' | 'iva_21_incluido';
+
+export type EnterpriseTelecomCategory =
+  | 'conectividad_movil'
+  | 'centralita_voip_ia'
+  | 'paquete_integral';
+
+export interface EnterpriseTelecomFeatures {
+  portabilityIncluded: boolean;
+  multiSiteCapable: boolean;
+  fixedIpAvailable: 'incluida' | 'opcional_extra' | 'no_disponible';
+  backup4g5g: 'incluido' | 'opcional_extra' | 'no_disponible';
+  voipPbx: boolean;
+  geographicNumbers: boolean;
+  ivrAndQueues: boolean;
+  schedulesAndForwarding: boolean;
+  callRecording: 'incluida' | 'opcional_extra' | 'no_disponible';
+  analyticsReports: boolean;
+  aiCallReception: 'incluida' | 'opcional_extra' | 'no_disponible';
+  aiTranscriptionSummary: 'incluida' | 'opcional_extra' | 'no_disponible';
+  crmAndTickets: 'incluido' | 'opcional_extra' | 'no_disponible';
+  crmIntegrationsList: string[];
+  callLogExport: boolean;
+}
+
+export interface EnterpriseTelecomOption {
+  id: string;
+  category: EnterpriseTelecomCategory;
+  provider: string;
+  name: string;
+  verificationStatus: PriceVerificationStatus;
+  priceBasis: TaxPriceBasis;
+  verifiedAt: string;
+  sourceLabel: string;
+  sourceUrl?: string;
+  wholesaleNetworks: WholesaleNetwork[];
+  regionsAvailable: FiscalRegime[];
+  permanenceMonths: number;
+  fiberMbps: number;
+  includedSites: number;
+  extraSiteFiberEurMonth: number | null;
+  setupFeePerSiteEur: number | null;
+  includedMobileLines: number;
+  mobileDataLabel: string;
+  extraMobileLineEurMonth: number | null;
+  billingModel: 'por_cuenta' | 'por_usuario' | 'por_sede' | 'bajo_presupuesto';
+  minExtensions: number;
+  includedExtensions: number;
+  baseMonthlyEur: number | null;
+  monthlyNoCommitmentEur?: number | null;
+  perExtensionEurMonth: number | null;
+  includedGeographicNumbers: number;
+  extraGeographicNumberEurMonth: number | null;
+  includedOutboundMinutesLabel: string;
+  recordingAddonEurMonth: number;
+  aiReceptionAddonEurMonth: number;
+  includedAiMinutesMonth: number;
+  extraAiMinuteEur: number | null;
+  crmAddonPerUserEurMonth: number;
+  features: EnterpriseTelecomFeatures;
+  exclusions: string[];
+  notes: string;
+  isReferenceNoCommission: boolean;
+  estimatedChannelCommissionEur: number;
+  clawbackMonths: number;
+  updatedAt: string;
+}
+
+export interface B2BTelecomRequirements {
+  postalCode: string;
+  sitesCount: number;
+  minFiberMbps: number;
+  operationType: 'portabilidad' | 'alta_nueva' | 'mixta';
+  mobileLinesCount: number;
+  minMobileGb: number;
+  needsFixedIpOrBackup: boolean;
+  needsCentralitaVoip: boolean;
+  extensionsCount: number;
+  geographicNumbersCount: number;
+  needsIvrQueues: boolean;
+  needsSchedulesForwarding: boolean;
+  needsCallRecording: boolean;
+  needsAiReception: boolean;
+  estimatedAiMinutesMonth: number;
+  needsTranscriptionSummary: boolean;
+  needsCrmAndTickets: boolean;
+  needsCallLogExport: boolean;
+  noPermanenceOnly: boolean;
+  includePendingQuotes: boolean;
+  includeSyntheticExamples: boolean;
+  currentMonthlySpendWithTaxEur?: number;
+}
+
+export interface EnterpriseTelecomEvaluation {
+  id: string;
+  title: string;
+  providersLabel: string;
+  isCompositeStack: boolean;
+  components: EnterpriseTelecomOption[];
+  verificationStatus: PriceVerificationStatus;
+  canComputeExactCost: boolean;
+  pendingQuoteReasons: string[];
+  meetsAllRequirements: boolean;
+  missingCapabilities: string[];
+  permanenceMonths: number;
+  networks: WholesaleNetwork[];
+  connectivityNetMonthlyEur: number | null;
+  pbxAndExtensionsNetMonthlyEur: number | null;
+  aiAndCrmNetMonthlyEur: number | null;
+  setupNetOneTimeEur: number | null;
+  totalNetMonthlyEur: number | null;
+  taxName: 'IVA' | 'IGIC' | 'IPSI';
+  taxRatePercent: number;
+  monthlyTaxEur: number | null;
+  totalMonthlyWithTaxEur: number | null;
+  year1TotalWithTaxEur: number | null;
+  effectiveMonthlyYear1WithTaxEur: number | null;
+  annualSavingWithTaxEur: number | null;
+  exclusions: string[];
+  sourcesSummary: { label: string; url?: string; verifiedAt: string }[];
+  estimatedChannelCommissionEur: number;
+  clawbackMonths: number;
+  isReferenceNoCommission: boolean;
 }

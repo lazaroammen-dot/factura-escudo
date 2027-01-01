@@ -5,6 +5,7 @@ import { ActiveRoute, Header } from './components/Header';
 import { HomeView } from './components/HomeView';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { BRAND_CONFIG } from './config/brand';
+import { INITIAL_ENTERPRISE_TELECOM_CATALOG } from './data/b2bTelecomSeed';
 import {
   ALL_INITIAL_TARIFFS,
   INITIAL_B2B_INVOICES,
@@ -18,6 +19,7 @@ import {
   B2BInvoiceRecord,
   Collaborator,
   ComparatorPreset,
+  EnterpriseTelecomOption,
   Expediente,
   PartnerSettings,
   PvpcTodayData,
@@ -140,6 +142,9 @@ export const App: React.FC = () => {
     return 'inicio';
   });
   const [tariffs, setTariffs] = useState<AnyTariff[]>(ALL_INITIAL_TARIFFS);
+  const [enterpriseTelecom, setEnterpriseTelecom] = useState<EnterpriseTelecomOption[]>(
+    INITIAL_ENTERPRISE_TELECOM_CATALOG
+  );
   const [expedientes, setExpedientes] = useState<Expediente[]>(INITIAL_EXPEDIENTES);
   const [b2bInvoices, setB2BInvoices] = useState<B2BInvoiceRecord[]>(INITIAL_B2B_INVOICES);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -167,6 +172,7 @@ export const App: React.FC = () => {
 
   const storeRef = useRef<StoreData>({
     tariffs,
+    enterpriseTelecom,
     expedientes,
     b2bInvoices,
     collaborators,
@@ -176,12 +182,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     storeRef.current = {
       tariffs,
+      enterpriseTelecom,
       expedientes,
       b2bInvoices,
       collaborators,
       partnerSettings: settings,
     };
-  }, [tariffs, expedientes, b2bInvoices, collaborators, settings]);
+  }, [tariffs, enterpriseTelecom, expedientes, b2bInvoices, collaborators, settings]);
 
   const persistMirror = (override?: Partial<StoreData>) => {
     const next: StoreData = { ...storeRef.current, ...(override || {}) };
@@ -209,7 +216,8 @@ export const App: React.FC = () => {
       api.getPartnerSettings(),
       api.getPvpcToday(),
       api.getCollaborators(),
-    ]).then(([tRes, eRes, bRes, sRes, pRes, cRes]) => {
+      api.getEnterpriseTelecom(),
+    ]).then(([tRes, eRes, bRes, sRes, pRes, cRes, etRes]) => {
       if (!active) return;
       if (pRes.status === 'fulfilled') setPvpc(pRes.value);
 
@@ -218,6 +226,7 @@ export const App: React.FC = () => {
       const srvB2b = bRes.status === 'fulfilled' ? bRes.value : null;
       const srvSettings = sRes.status === 'fulfilled' ? sRes.value : null;
       const srvCols = cRes.status === 'fulfilled' ? cRes.value : null;
+      const srvEntTel = etRes.status === 'fulfilled' && etRes.value.length > 0 ? etRes.value : null;
 
       const mirror = readStoreMirror();
       const serverIsSeed =
@@ -226,6 +235,9 @@ export const App: React.FC = () => {
       if (mirror?.hasCustomChanges && serverIsSeed) {
         const m = mirror.store;
         if (Array.isArray(m.tariffs) && m.tariffs.length > 0) setTariffs(m.tariffs);
+        if (Array.isArray(m.enterpriseTelecom) && m.enterpriseTelecom.length > 0) {
+          setEnterpriseTelecom(m.enterpriseTelecom);
+        }
         if (Array.isArray(m.expedientes)) setExpedientes(m.expedientes);
         if (Array.isArray(m.b2bInvoices)) setB2BInvoices(m.b2bInvoices);
         if (Array.isArray(m.collaborators)) setCollaborators(m.collaborators);
@@ -237,6 +249,7 @@ export const App: React.FC = () => {
       }
 
       if (srvTariffs) setTariffs(srvTariffs);
+      if (srvEntTel) setEnterpriseTelecom(srvEntTel);
       if (srvExp) setExpedientes(srvExp);
       if (srvB2b) setB2BInvoices(srvB2b);
       if (srvSettings) setSettings(srvSettings);
@@ -263,6 +276,9 @@ export const App: React.FC = () => {
 
   const handleStoreRestored = (data: StoreData) => {
     if (Array.isArray(data.tariffs) && data.tariffs.length > 0) setTariffs(data.tariffs);
+    if (Array.isArray(data.enterpriseTelecom) && data.enterpriseTelecom.length > 0) {
+      setEnterpriseTelecom(data.enterpriseTelecom);
+    }
     if (Array.isArray(data.expedientes)) setExpedientes(data.expedientes);
     if (Array.isArray(data.b2bInvoices)) setB2BInvoices(data.b2bInvoices);
     if (Array.isArray(data.collaborators)) setCollaborators(data.collaborators);
@@ -351,6 +367,7 @@ export const App: React.FC = () => {
           {route === 'auditor' && (
             <AuditorView
               tariffs={tariffs}
+              enterpriseTelecom={enterpriseTelecom}
               honestyThreshold={settings.honestyThresholdEurYear}
               partnerSplitPercent={settings.partnerSplitPercent}
               whatsappNumber={settings.whatsappNumber}
@@ -381,6 +398,7 @@ export const App: React.FC = () => {
             <ComparatorView
               key={comparatorPreset ? JSON.stringify(comparatorPreset) : 'default'}
               tariffs={tariffs}
+              enterpriseTelecom={enterpriseTelecom}
               partnerSplitPercent={settings.partnerSplitPercent}
               activeRefCode={activeRefCode}
               initialPowerKw={comparatorPreset?.powerKw ?? null}
@@ -482,6 +500,7 @@ export const App: React.FC = () => {
             <PartnerBackofficeView
               expedientes={expedientes}
               tariffs={tariffs}
+              enterpriseTelecom={enterpriseTelecom}
               settings={settings}
               onSettingsUpdated={(nextSettings) => {
                 setSettings(nextSettings);
@@ -529,6 +548,24 @@ export const App: React.FC = () => {
               onTariffsReset={(list) => {
                 setTariffs(list);
                 persistMirror({ tariffs: list });
+              }}
+              onEnterpriseTelecomUpdated={(item) => {
+                setEnterpriseTelecom((prev) => {
+                  const next = prev.map((it) => (it.id === item.id ? item : it));
+                  persistMirror({ enterpriseTelecom: next });
+                  return next;
+                });
+              }}
+              onEnterpriseTelecomCreated={(item) => {
+                setEnterpriseTelecom((prev) => {
+                  const next = [item, ...prev];
+                  persistMirror({ enterpriseTelecom: next });
+                  return next;
+                });
+              }}
+              onEnterpriseTelecomReset={(list) => {
+                setEnterpriseTelecom(list);
+                persistMirror({ enterpriseTelecom: list });
               }}
               onStoreRestored={handleStoreRestored}
               onNotify={notify}

@@ -3,6 +3,7 @@ import {
   AuditInput,
   B2BInvoiceRecord,
   Collaborator,
+  EnterpriseTelecomOption,
   Expediente,
   ExpedienteStatus,
   PartnerSettings,
@@ -66,6 +67,13 @@ export const api = {
     fetchJson<ReconciliationReport>('/api/reconcile-settlement', { method: 'POST', body: JSON.stringify({ csvText }) }),
   applyReconciliation: (updates: { expedienteId: string; status: ExpedienteStatus; grossCommissionEur?: number }[]) =>
     fetchJson<Expediente[]>('/api/reconcile-settlement/apply', { method: 'POST', body: JSON.stringify({ updates }) }),
+  getEnterpriseTelecom: () => fetchJson<EnterpriseTelecomOption[]>('/api/b2b-telecom-catalog'),
+  createEnterpriseTelecom: (payload: EnterpriseTelecomOption) =>
+    fetchJson<EnterpriseTelecomOption>('/api/b2b-telecom-catalog', { method: 'POST', body: JSON.stringify(payload) }),
+  updateEnterpriseTelecom: (id: string, patch: Partial<EnterpriseTelecomOption>) =>
+    fetchJson<EnterpriseTelecomOption>(`/api/b2b-telecom-catalog/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  resetEnterpriseTelecom: () =>
+    fetchJson<EnterpriseTelecomOption[]>('/api/b2b-telecom-catalog/reset', { method: 'POST' }),
   exportStoreSnapshot: () => fetchJson<StoreSnapshot>('/api/store/snapshot'),
   restoreStoreSnapshot: (store: Partial<StoreData>) =>
     fetchJson<StoreData>('/api/store/restore', { method: 'POST', body: JSON.stringify({ store }) }),

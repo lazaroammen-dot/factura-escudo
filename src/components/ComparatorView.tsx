@@ -3,6 +3,7 @@ import {
   Building2,
   Flame,
   Info,
+  Network,
   Scale,
   Smartphone,
   Sparkles,
@@ -12,6 +13,11 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
+  DEFAULT_B2B_TELECOM_PRESET_1SEDE,
+  DEFAULT_B2B_TELECOM_PRESET_MULTISEDE,
+  evaluateEnterpriseTelecom,
+} from '../lib/b2bTelecomEngine';
+import {
   computeBundleVsFreeCombo,
   estimateElectricityAnnualEur,
   estimateGasAnnualEur,
@@ -20,8 +26,10 @@ import {
 import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
 import {
   AnyTariff,
+  B2BTelecomRequirements,
   ComparatorPreset,
   ElectricityTariff,
+  EnterpriseTelecomOption,
   Expediente,
   GasTariff,
   TelecomTariff,
@@ -29,6 +37,7 @@ import {
 
 interface ComparatorViewProps {
   tariffs: AnyTariff[];
+  enterpriseTelecom: EnterpriseTelecomOption[];
   partnerSplitPercent: number;
   activeRefCode?: string | null;
   initialPowerKw?: number | null;
@@ -37,10 +46,11 @@ interface ComparatorViewProps {
   onNotify: (msg: string) => void;
 }
 
-type CompTab = 'luz_20td' | 'luz_30td' | 'gas' | 'teleco' | 'combo';
+type CompTab = 'luz_20td' | 'luz_30td' | 'gas' | 'teleco' | 'teleco_b2b' | 'combo';
 
 export const ComparatorView: React.FC<ComparatorViewProps> = ({
   tariffs,
+  enterpriseTelecom,
   partnerSplitPercent,
   activeRefCode,
   initialPowerKw,
@@ -62,12 +72,18 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   const [gasKwhMonth, setGasKwhMonth] = useState(650);
   const [gasTollFilter, setGasTollFilter] = useState<'TODOS' | 'RL.1' | 'RL.2' | 'RL.3'>('TODOS');
 
-  // Telefonía
+  // Telefonía hogar/básica
   const [minFiber, setMinFiber] = useState(300);
   const [minLines, setMinLines] = useState(1);
   const [noPermanenceOnly, setNoPermanenceOnly] = useState(false);
   const [currentOperator, setCurrentOperator] = useState('Otro');
   const [telSegment, setTelSegment] = useState<'hogar' | 'empresa'>('hogar');
+
+  // Telecomunicaciones Empresariales (Multisede, VoIP, IA de terceros)
+  const [b2bReq, setB2bReq] = useState<B2BTelecomRequirements>({
+    ...DEFAULT_B2B_TELECOM_PRESET_1SEDE,
+    postalCode: initialPreset?.postalCode || '28010',
+  });
 
   // Modal sencillo de encargo rápido
   const [selectedTariffLabel, setSelectedTariffLabel] = useState<{
@@ -76,11 +92,22 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     supplyType: 'luz_20td' | 'luz_30td' | 'gas' | 'teleco';
     grossCommission: number;
     clawbackMonths: number;
+    notes?: string;
+    isEnterprise?: boolean;
   } | null>(null);
   const [leadName, setLeadName] = useState('');
   const [leadPhone, setLeadPhone] = useState('');
 
   const taxInfo = useMemo(() => resolvePostalTaxInfo(postalCode), [postalCode]);
+
+  const b2bEvaluations = useMemo(
+    () =>
+      evaluateEnterpriseTelecom(enterpriseTelecom, {
+        ...b2bReq,
+        postalCode,
+      }),
+    [enterpriseTelecom, b2bReq, postalCode]
+  );
 
   const electricityRows = useMemo(() => {
     const vertical = tab === 'luz_30td' ? 'luz_30td' : 'luz_20td';
@@ -157,15 +184,22 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     try {
       const created = await api.createExpediente({
         clientName: leadName.trim(),
-        clientType: selectedTariffLabel.supplyType === 'luz_30td' || telSegment === 'empresa' ? 'empresa' : 'hogar',
+        clientType:
+          selectedTariffLabel.isEnterprise ||
+          selectedTariffLabel.supplyType === 'luz_30td' ||
+          telSegment === 'empresa'
+            ? 'empresa'
+            : 'hogar',
         contactPhone: leadPhone.trim(),
         postalCode: taxInfo.postalCode,
         supplyType: selectedTariffLabel.supplyType,
-        cupsOrLine: 'Pendiente de factura',
+        cupsOrLine: selectedTariffLabel.isEnterprise
+          ? `${b2bReq.sitesCount} sede(s) · ${b2bReq.mobileLinesCount} línea(s)`
+          : 'Pendiente de factura',
         currentProvider: currentOperator !== 'Otro' ? currentOperator : 'Por confirmar',
         targetProvider: selectedTariffLabel.provider,
         targetTariffName: selectedTariffLabel.name,
-        estimatedAnnualSavingEur: 180,
+        estimatedAnnualSavingEur: 0,
         status: 'lead',
         grossCommissionEur: selectedTariffLabel.grossCommission,
         partnerSplitPercent,
@@ -175,7 +209,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         rgpdCommsConsent: false,
         sourceChannel: 'comparador',
         collaboratorCode: activeRefCode || undefined,
-        notes: 'Solicitud lanzada desde el Super-Comparador Nacional.',
+        notes: selectedTariffLabel.notes || 'Solicitud lanzada desde el Super-Comparador Nacional.',
       });
       onExpedienteCreated(created);
       onNotify(`Solicitud registrada (${created.id}) en tu Panel Partner.`);
@@ -293,6 +327,17 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         >
           <Wifi size={16} />
           Fibra y Móvil (Real 12m)
+        </button>
+        <button
+          id="comp-tab-teleco-b2b"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'teleco_b2b'}
+          className={`tab-btn ${tab === 'teleco_b2b' ? 'active' : ''}`}
+          onClick={() => setTab('teleco_b2b')}
+        >
+          <Network size={16} />
+          Teleco Empresas (Sedes, VoIP e IA)
         </button>
         <button
           id="comp-tab-combo"
@@ -649,6 +694,453 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                           }
                         >
                           Solicitar
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TELECOMUNICACIONES EMPRESARIALES (Sedes, VoIP e IA de terceros) */}
+      {tab === 'teleco_b2b' && (
+        <div className="stack-lg" role="tabpanel" aria-label="Comparador de telecomunicaciones empresariales">
+          <div className="finding-row ok">
+            <div className="text-secondary" style={{ fontSize: '0.88rem' }}>
+              <strong>Aviso de transparencia:</strong> La centralita virtual VoIP, la grabación, la recepción de llamadas
+              por IA, la transcripción y el CRM se evalúan estrictamente como <strong>prestaciones y complementos
+              comparables de proveedores terceros</strong> (no como una centralita o IA propia operativa). Separamos{' '}
+              <strong>precios públicos verificados</strong>, <strong>presupuestos privados pendientes</strong> (sin
+              ahorro inventado) y <strong>ejemplos sintéticos</strong> editables por el Partner.
+            </div>
+          </div>
+
+          <div className="card stack-md">
+            <div className="row-between">
+              <div>
+                <h2 style={{ fontSize: '1.15rem' }}>Configura sedes, líneas móviles, centralita VoIP e IA</h2>
+                <p className="text-muted" style={{ fontSize: '0.84rem' }}>
+                  Régimen fiscal aplicado desde CP {taxInfo.postalCode}: <strong>{taxInfo.province} · {taxInfo.taxName} {Math.round(taxInfo.telecomTaxRate * 100)}%</strong>.
+                </p>
+              </div>
+              <div className="row-wrap">
+                <button
+                  id="b2b-preset-1sede-5lineas"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setPostalCode(DEFAULT_B2B_TELECOM_PRESET_1SEDE.postalCode);
+                    setB2bReq({ ...DEFAULT_B2B_TELECOM_PRESET_1SEDE });
+                  }}
+                >
+                  Ejemplo: 1 sede + 5 líneas (sin IA)
+                </button>
+                <button
+                  id="b2b-preset-multisede-ia"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setPostalCode(DEFAULT_B2B_TELECOM_PRESET_MULTISEDE.postalCode);
+                    setB2bReq({ ...DEFAULT_B2B_TELECOM_PRESET_MULTISEDE });
+                  }}
+                >
+                  Ejemplo: Multisede + VoIP + IA (IGIC)
+                </button>
+              </div>
+            </div>
+
+            <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 14 }}>
+              <legend style={{ fontWeight: 700, fontSize: '0.88rem', padding: '0 6px' }}>
+                1. Conectividad por sede y flota móvil
+              </legend>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="b2b-sites">Número de sedes (fibra)</label>
+                  <input
+                    id="b2b-sites"
+                    type="number"
+                    min={1}
+                    max={50}
+                    className="input tabular"
+                    value={b2bReq.sitesCount}
+                    onChange={(e) => setB2bReq({ ...b2bReq, sitesCount: Math.max(1, Number(e.target.value) || 1) })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-fiber-mbps">Velocidad mínima fibra</label>
+                  <select
+                    id="b2b-fiber-mbps"
+                    className="select"
+                    value={b2bReq.minFiberMbps}
+                    onChange={(e) => setB2bReq({ ...b2bReq, minFiberMbps: Number(e.target.value) })}
+                  >
+                    <option value={300}>Desde 300 Mb</option>
+                    <option value={600}>Desde 600 Mb</option>
+                    <option value={1000}>1 Gbps simétrico</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-mobile-lines">Líneas móviles totales</label>
+                  <input
+                    id="b2b-mobile-lines"
+                    type="number"
+                    min={0}
+                    max={200}
+                    className="input tabular"
+                    value={b2bReq.mobileLinesCount}
+                    onChange={(e) =>
+                      setB2bReq({ ...b2bReq, mobileLinesCount: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-op-type">Tipo de operación</label>
+                  <select
+                    id="b2b-op-type"
+                    className="select"
+                    value={b2bReq.operationType}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        operationType: e.target.value as B2BTelecomRequirements['operationType'],
+                      })
+                    }
+                  >
+                    <option value="portabilidad">Portabilidad sin corte</option>
+                    <option value="alta_nueva">Alta nueva</option>
+                    <option value="mixta">Mixta (portar + nuevas)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-current-spend">Gasto mensual actual (€ con {taxInfo.taxName})</label>
+                  <input
+                    id="b2b-current-spend"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className="input tabular"
+                    placeholder="Opcional (si vacío no se calcula ahorro)"
+                    value={b2bReq.currentMonthlySpendWithTaxEur ?? ''}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        currentMonthlySpendWithTaxEur:
+                          e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="row-wrap" style={{ marginTop: 12, gap: 16 }}>
+                <label className="checkbox-line" htmlFor="b2b-fixed-ip">
+                  <input
+                    id="b2b-fixed-ip"
+                    type="checkbox"
+                    checked={b2bReq.needsFixedIpOrBackup}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsFixedIpOrBackup: e.target.checked })}
+                  />
+                  <span>Requiero IP fija estática y backup 4G/5G con SLA empresarial</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-no-perm">
+                  <input
+                    id="b2b-no-perm"
+                    type="checkbox"
+                    checked={b2bReq.noPermanenceOnly}
+                    onChange={(e) => setB2bReq({ ...b2bReq, noPermanenceOnly: e.target.checked })}
+                  />
+                  <span>Solo sin permanencia (aplica tarifa mensual libre si existe)</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 14 }}>
+              <legend style={{ fontWeight: 700, fontSize: '0.88rem', padding: '0 6px' }}>
+                2. Centralita VoIP, numeración fija, grabación y complementos IA/CRM (terceros)
+              </legend>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="b2b-extensions">Extensiones VoIP</label>
+                  <input
+                    id="b2b-extensions"
+                    type="number"
+                    min={0}
+                    max={250}
+                    className="input tabular"
+                    value={b2bReq.extensionsCount}
+                    onChange={(e) =>
+                      setB2bReq({ ...b2bReq, extensionsCount: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-geo-nums">Números fijos / geográficos</label>
+                  <input
+                    id="b2b-geo-nums"
+                    type="number"
+                    min={0}
+                    max={100}
+                    className="input tabular"
+                    value={b2bReq.geographicNumbersCount}
+                    onChange={(e) =>
+                      setB2bReq({ ...b2bReq, geographicNumbersCount: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-ai-minutes">Minutos/mes recepción IA</label>
+                  <input
+                    id="b2b-ai-minutes"
+                    type="number"
+                    min={0}
+                    max={20000}
+                    className="input tabular"
+                    value={b2bReq.estimatedAiMinutesMonth}
+                    onChange={(e) =>
+                      setB2bReq({ ...b2bReq, estimatedAiMinutesMonth: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="row-wrap" style={{ marginTop: 12, gap: 16 }}>
+                <label className="checkbox-line" htmlFor="b2b-need-voip">
+                  <input
+                    id="b2b-need-voip"
+                    type="checkbox"
+                    checked={b2bReq.needsCentralitaVoip}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        needsCentralitaVoip: e.target.checked,
+                        extensionsCount: e.target.checked && b2bReq.extensionsCount === 0 ? Math.max(3, b2bReq.mobileLinesCount || 3) : b2bReq.extensionsCount,
+                      })
+                    }
+                  />
+                  <span>Centralita virtual VoIP</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-ivr">
+                  <input
+                    id="b2b-need-ivr"
+                    type="checkbox"
+                    checked={b2bReq.needsIvrQueues}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsIvrQueues: e.target.checked })}
+                  />
+                  <span>IVR / colas de llamadas</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-schedules">
+                  <input
+                    id="b2b-need-schedules"
+                    type="checkbox"
+                    checked={b2bReq.needsSchedulesForwarding}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsSchedulesForwarding: e.target.checked })}
+                  />
+                  <span>Horarios y desvíos</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-rec">
+                  <input
+                    id="b2b-need-rec"
+                    type="checkbox"
+                    checked={b2bReq.needsCallRecording}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsCallRecording: e.target.checked })}
+                  />
+                  <span>Grabación e informes</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-ai">
+                  <input
+                    id="b2b-need-ai"
+                    type="checkbox"
+                    checked={b2bReq.needsAiReception}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        needsAiReception: e.target.checked,
+                        estimatedAiMinutesMonth: e.target.checked && b2bReq.estimatedAiMinutesMonth === 0 ? 150 : b2bReq.estimatedAiMinutesMonth,
+                      })
+                    }
+                  />
+                  <span>Recepción IA</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-transcript">
+                  <input
+                    id="b2b-need-transcript"
+                    type="checkbox"
+                    checked={b2bReq.needsTranscriptionSummary}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsTranscriptionSummary: e.target.checked })}
+                  />
+                  <span>Transcripción y resumen</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-crm">
+                  <input
+                    id="b2b-need-crm"
+                    type="checkbox"
+                    checked={b2bReq.needsCrmAndTickets}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsCrmAndTickets: e.target.checked })}
+                  />
+                  <span>Integración CRM y tickets</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-need-export">
+                  <input
+                    id="b2b-need-export"
+                    type="checkbox"
+                    checked={b2bReq.needsCallLogExport}
+                    onChange={(e) => setB2bReq({ ...b2bReq, needsCallLogExport: e.target.checked })}
+                  />
+                  <span>Exportación de registros</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <div className="row-between">
+              <div className="row-wrap" style={{ gap: 16 }}>
+                <label className="checkbox-line" htmlFor="b2b-show-pending">
+                  <input
+                    id="b2b-show-pending"
+                    type="checkbox"
+                    checked={b2bReq.includePendingQuotes}
+                    onChange={(e) => setB2bReq({ ...b2bReq, includePendingQuotes: e.target.checked })}
+                  />
+                  <span>Mostrar presupuestos privados pendientes</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-show-synth">
+                  <input
+                    id="b2b-show-synth"
+                    type="checkbox"
+                    checked={b2bReq.includeSyntheticExamples}
+                    onChange={(e) => setB2bReq({ ...b2bReq, includeSyntheticExamples: e.target.checked })}
+                  />
+                  <span>Mostrar ejemplos sintéticos editables</span>
+                </label>
+              </div>
+              <span className="text-muted">{b2bEvaluations.length} alternativa(s) evaluada(s)</span>
+            </div>
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Solución y fuente verificada</th>
+                  <th>Red / Perm. / Exclusiones</th>
+                  <th>Desglose neto/mes</th>
+                  <th>Total/mes ({taxInfo.taxName} {Math.round(taxInfo.telecomTaxRate * 100)}%)</th>
+                  <th>Total Año 1</th>
+                  <th>Ahorro anual</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                {b2bEvaluations.map((ev) => {
+                  const statusBadge =
+                    ev.verificationStatus === 'verificado_publico'
+                      ? { label: 'Precio público verificado', cls: 'tag-emerald' }
+                      : ev.verificationStatus === 'ejemplo_sintetico'
+                        ? { label: 'Ejemplo sintético', cls: 'tag-amber' }
+                        : { label: 'Presupuesto pendiente', cls: 'tag-neutral' };
+                  return (
+                    <tr key={ev.id}>
+                      <td style={{ minWidth: 260 }}>
+                        <div className="fw-bold">{ev.providersLabel}</div>
+                        <div className="text-muted" style={{ fontSize: '0.82rem' }}>{ev.title}</div>
+                        <div className="row-wrap" style={{ marginTop: 5, gap: 5 }}>
+                          <span className={`tag ${statusBadge.cls}`}>{statusBadge.label}</span>
+                          {ev.isCompositeStack && <span className="tag tag-neutral">Arquitectura modular</span>}
+                          {!ev.meetsAllRequirements && (
+                            <span className="tag tag-terracotta">Cobertura parcial</span>
+                          )}
+                        </div>
+                        <div className="text-muted" style={{ fontSize: '0.74rem', marginTop: 5 }}>
+                          {ev.sourcesSummary.map((src, i) => (
+                            <div key={`${ev.id}-src-${i}`}>
+                              {src.url ? (
+                                <a
+                                  href={src.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ textDecoration: 'underline', color: 'var(--emerald-dark)' }}
+                                >
+                                  {src.label}
+                                </a>
+                              ) : (
+                                <span>{src.label}</span>
+                              )}{' '}
+                              · <span className="mono">{src.verifiedAt}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                      <td style={{ maxWidth: 270, fontSize: '0.78rem' }}>
+                        <div className="row-wrap" style={{ gap: 4, marginBottom: 4 }}>
+                          {ev.networks.map((net) => (
+                            <span key={net} className="tag tag-neutral">{net}</span>
+                          ))}
+                          <span className="tag tag-neutral">
+                            {ev.permanenceMonths === 0 ? 'Libre (0m)' : `${ev.permanenceMonths}m perm.`}
+                          </span>
+                        </div>
+                        {ev.missingCapabilities.length > 0 && (
+                          <div className="text-terracotta" style={{ marginBottom: 3 }}>
+                            <strong>No cubre:</strong> {ev.missingCapabilities.join(' · ')}
+                          </div>
+                        )}
+                        {ev.pendingQuoteReasons.length > 0 && (
+                          <div className="text-terracotta" style={{ marginBottom: 3 }}>
+                            <strong>Sin cotizar:</strong> {ev.pendingQuoteReasons.join(' · ')}
+                          </div>
+                        )}
+                        {ev.exclusions[0] && <div className="text-muted">{ev.exclusions[0]}</div>}
+                      </td>
+                      <td className="tabular" style={{ fontSize: '0.8rem', minWidth: 150 }}>
+                        {ev.canComputeExactCost ? (
+                          <div className="stack-sm" style={{ gap: 2 }}>
+                            <div>Conect.: {ev.connectivityNetMonthlyEur!.toFixed(2)} €</div>
+                            <div>VoIP/Ext.: {ev.pbxAndExtensionsNetMonthlyEur!.toFixed(2)} €</div>
+                            <div>IA/CRM/Grab.: {ev.aiAndCrmNetMonthlyEur!.toFixed(2)} €</div>
+                            <div>Alta única: {ev.setupNetOneTimeEur!.toFixed(2)} €</div>
+                          </div>
+                        ) : (
+                          <span className="text-muted">Pendiente de cotizar</span>
+                        )}
+                      </td>
+                      <td className="tabular fw-bold">
+                        {ev.canComputeExactCost && ev.totalMonthlyWithTaxEur !== null
+                          ? `${ev.totalMonthlyWithTaxEur.toFixed(2)} €`
+                          : '—'}
+                      </td>
+                      <td className="tabular fw-bold text-emerald">
+                        {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null
+                          ? `${ev.year1TotalWithTaxEur.toFixed(0)} €`
+                          : 'Pendiente'}
+                      </td>
+                      <td className="tabular fw-bold">
+                        {!ev.canComputeExactCost ? (
+                          <span className="text-muted">Sin cotización</span>
+                        ) : ev.annualSavingWithTaxEur === null ? (
+                          <span className="text-muted">Sin gasto actual</span>
+                        ) : ev.annualSavingWithTaxEur > 0 ? (
+                          <span className="text-emerald">+{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
+                        ) : (
+                          <span className="text-terracotta">{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            setSelectedTariffLabel({
+                              provider: ev.providersLabel,
+                              name: ev.title,
+                              supplyType: 'teleco',
+                              grossCommission: ev.estimatedChannelCommissionEur,
+                              clawbackMonths: ev.clawbackMonths,
+                              isEnterprise: true,
+                              notes: `Teleco B2B (${ev.verificationStatus}): ${b2bReq.sitesCount} sede(s), ${b2bReq.mobileLinesCount} móviles, VoIP=${b2bReq.needsCentralitaVoip ? b2bReq.extensionsCount : 0} ext., IA=${b2bReq.needsAiReception ? b2bReq.estimatedAiMinutesMonth : 0} min.`,
+                            })
+                          }
+                        >
+                          {ev.canComputeExactCost ? 'Solicitar estudio' : 'Pedir presupuesto'}
                         </button>
                       </td>
                     </tr>

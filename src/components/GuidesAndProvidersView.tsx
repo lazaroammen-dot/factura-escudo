@@ -151,6 +151,28 @@ const PROVIDER_DUELS: ProviderDuel[] = [
     recommendedActionLabel: 'Abrir simulador Convergente vs Libre',
     targetRoute: 'comparador',
   },
+  {
+    id: 'modular-voip-vs-convergente-b2b',
+    category: 'teleco',
+    title: 'Arquitectura Modular (O2 + Zadarma/Ringover) vs Convergente B2B Bajo Presupuesto',
+    subtitle: 'Cómo comparar con honestidad fibra multisede, centralita VoIP y agentes de voz IA de terceros sin inflar ahorros.',
+    leftName: 'Arquitectura Modular con Tarifas Públicas',
+    leftPoints: [
+      'Fibra y líneas móviles sin permanencia (ej. O2 red Movistar) combinadas con PBX cloud (Zadarma o Ringover).',
+      'Coste público verificable, IVA/IGIC/IPSI desglosado y libertad para cambiar de conectividad o centralita por separado.',
+      'Límite: tarifas de acceso general no incluyen IP fija garantizada, SLA empresarial crítico ni backup 4G/5G nativo.',
+    ],
+    rightName: 'Convergente B2B Corporativo (Presupuesto Privado)',
+    rightPoints: [
+      'Una sola interlocución para fibra dedicada/empresarial, IP fija estática, respaldo móvil 4G/5G y SLA.',
+      'Habitualmente requiere permanencia de 12–24 meses y cotización cerrada según huella y número de sedes.',
+      'En FacturaEscudo no publicamos precios inventados: se etiqueta como presupuesto pendiente hasta adjuntar oferta real.',
+    ],
+    verdict:
+      'Si tu pyme o despacho prioriza transparencia, cero ataduras y VoIP/IA por uso, la vía modular suele ofrecer mejor control. Si operas sedes críticas con TPV/ERP dependientes de IP fija y SLA, solicita presupuesto privado B2B.',
+    recommendedActionLabel: 'Abrir Comparador Teleco Empresas',
+    targetRoute: 'comparador',
+  },
 ];
 
 const PROCEDURE_GUIDES = [
@@ -196,6 +218,17 @@ const PROCEDURE_GUIDES = [
       'Revisa la demanda máxima registrada en los 6 periodos (P1–P6) de los últimos 12 meses antes de tocar potencia.',
       'Ajustar la curva a la apertura real del local evita pagar excesos puntuales de maxímetro cada mes.',
       'Activa nuestra Pre-Contabilización B2B para separar Base, IEE e IVA/IGIC/IPSI en cuentas PGC 628.0 / 628.1 / 629.4.',
+    ],
+  },
+  {
+    id: 'teleco-multisede-voip-rgpd',
+    title: 'Portabilidad multisede, VoIP y RGPD en grabación e IA',
+    tag: 'Teleco Empresas · VoIP · IA Terceros',
+    steps: [
+      'Audita el inventario real antes de portar: sedes activas, numeración geográfica/cabecera, extensiones, líneas huérfanas y posibles permanencias.',
+      'Coordina la portabilidad numérica en dos fases: activa primero la fibra y las extensiones en la centralita cloud del proveedor y fija después la ventana de cambio sin corte.',
+      'Si contratas grabación, transcripción o recepción por IA con un tercero, exige contrato de encargado del tratamiento (DPA RGPD), ubicación UE de datos y plazo de borrado.',
+      'Informa siempre con locución inicial cuando una llamada sea atendida por IA o grabada, y separa en contabilidad la cuenta PGC 629.4 aplicando IVA 21%, IGIC 7% o IPSI 4%.',
     ],
   },
 ];
@@ -359,7 +392,7 @@ export const GuidesAndProvidersView: React.FC<GuidesAndProvidersViewProps> = ({
         <div className="stack-lg">
           <div className="chip-row">
             {([
-              { id: 'todos', label: 'Todos los duelos (5)' },
+              { id: 'todos', label: 'Todos los duelos (6)' },
               { id: 'energia', label: 'Luz y Gas' },
               { id: 'teleco', label: 'Fibra, Móvil y Packs' },
             ] as const).map((f) => (
