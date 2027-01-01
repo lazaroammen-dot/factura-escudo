@@ -11,6 +11,7 @@ import {
   Wifi,
   Zap,
 } from 'lucide-react';
+import { BRAND_CONFIG } from '../config/brand';
 import { api } from '../lib/api';
 import {
   DEFAULT_B2B_TELECOM_PRESET_1SEDE,
@@ -22,6 +23,7 @@ import {
   estimateElectricityAnnualEur,
   estimateGasAnnualEur,
   estimateTelecomReal12MonthsEur,
+  isTariffActiveAndVerified,
 } from '../lib/forensicEngine';
 import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
 import {
@@ -51,11 +53,9 @@ type CompTab = 'luz_20td' | 'luz_30td' | 'gas' | 'teleco' | 'teleco_b2b' | 'comb
 export const ComparatorView: React.FC<ComparatorViewProps> = ({
   tariffs,
   enterpriseTelecom,
-  partnerSplitPercent,
   activeRefCode,
   initialPowerKw,
   initialPreset,
-  onExpedienteCreated,
   onNotify,
 }) => {
   const [tab, setTab] = useState<CompTab>('luz_20td');
@@ -85,18 +85,20 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     postalCode: initialPreset?.postalCode || '28010',
   });
 
-  // Modal sencillo de encargo rápido
+  // Modal de solicitud con consentimiento RGPD granular desmarcado por defecto
   const [selectedTariffLabel, setSelectedTariffLabel] = useState<{
     provider: string;
     name: string;
     supplyType: 'luz_20td' | 'luz_30td' | 'gas' | 'teleco';
-    grossCommission: number;
-    clawbackMonths: number;
     notes?: string;
     isEnterprise?: boolean;
   } | null>(null);
   const [leadName, setLeadName] = useState('');
   const [leadPhone, setLeadPhone] = useState('');
+  const [leadConsentAudit, setLeadConsentAudit] = useState(false);
+  const [leadConsentGuardian, setLeadConsentGuardian] = useState(false);
+  const [leadConsentComms, setLeadConsentComms] = useState(false);
+  const [submittingLead, setSubmittingLead] = useState(false);
 
   const taxInfo = useMemo(() => resolvePostalTaxInfo(postalCode), [postalCode]);
 
@@ -116,7 +118,12 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     const effectiveKwhYear = (isBusiness ? Math.max(1500, kwhMonth) : kwhMonth) * 12;
 
     return tariffs
-      .filter((t): t is ElectricityTariff => t.vertical === vertical && t.regionsAvailable.includes(taxInfo.regime))
+      .filter(
+        (t): t is ElectricityTariff =>
+          t.vertical === vertical &&
+          isTariffActiveAndVerified(t) &&
+          t.regionsAvailable.includes(taxInfo.regime)
+      )
       .map((t) => {
         const annual = estimateElectricityAnnualEur(t, {
           powerP1Kw: effectivePower,
@@ -134,8 +141,14 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   }, [tariffs, tab, taxInfo, powerKw, kwhMonth, hasSolar, surplusKwhMonth]);
 
   const gasRows = useMemo(() => {
+    if (!taxInfo.hasCanalizedGas) return [];
     return tariffs
-      .filter((t): t is GasTariff => t.vertical === 'gas')
+      .filter(
+        (t): t is GasTariff =>
+          t.vertical === 'gas' &&
+          isTariffActiveAndVerified(t) &&
+          (!t.regionsAvailable || t.regionsAvailable.includes(taxInfo.regime))
+      )
       .filter((t) => (gasTollFilter === 'TODOS' ? true : t.accessToll === gasTollFilter))
       .map((t) => {
         const annual = estimateGasAnnualEur(t, gasKwhMonth * 12, taxInfo);
@@ -150,6 +163,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         (t): t is TelecomTariff =>
           t.vertical === 'teleco' &&
           t.segment === telSegment &&
+          isTariffActiveAndVerified(t) &&
           t.regionsAvailable.includes(taxInfo.regime) &&
           t.fiberMbps >= minFiber &&
           t.mobileLines >= minLines &&
@@ -173,7 +187,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         kwhYear: kwhMonth * 12,
         powerKw: Math.min(10, powerKw),
         fiberMbps: minFiber,
-        mobileLines: Math.min(2, minLines),
+        mobileLines: minLines,
       }),
     [tariffs, postalCode, kwhMonth, powerKw, minFiber, minLines]
   );
@@ -181,43 +195,55 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   const handleSubmitQuickLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTariffLabel || !leadName.trim() || !leadPhone.trim()) return;
+    if (!leadConsentAudit) {
+      onNotify('Debes marcar tu consentimiento RGPD expreso para enviar la solicitud.');
+      return;
+    }
+    setSubmittingLead(true);
     try {
-      const created = await api.createExpediente({
-        clientName: leadName.trim(),
-        clientType:
-          selectedTariffLabel.isEnterprise ||
-          selectedTariffLabel.supplyType === 'luz_30td' ||
-          telSegment === 'empresa'
-            ? 'empresa'
-            : 'hogar',
-        contactPhone: leadPhone.trim(),
-        postalCode: taxInfo.postalCode,
-        supplyType: selectedTariffLabel.supplyType,
-        cupsOrLine: selectedTariffLabel.isEnterprise
-          ? `${b2bReq.sitesCount} sede(s) · ${b2bReq.mobileLinesCount} línea(s)`
-          : 'Pendiente de factura',
-        currentProvider: currentOperator !== 'Otro' ? currentOperator : 'Por confirmar',
-        targetProvider: selectedTariffLabel.provider,
-        targetTariffName: selectedTariffLabel.name,
-        estimatedAnnualSavingEur: 0,
-        status: 'lead',
-        grossCommissionEur: selectedTariffLabel.grossCommission,
-        partnerSplitPercent,
-        clawbackMonths: selectedTariffLabel.clawbackMonths,
-        rgpdAuditConsent: true,
-        rgpdGuardianConsent: true,
-        rgpdCommsConsent: false,
-        sourceChannel: 'comparador',
-        collaboratorCode: activeRefCode || undefined,
-        notes: selectedTariffLabel.notes || 'Solicitud lanzada desde el Super-Comparador Nacional.',
-      });
-      onExpedienteCreated(created);
-      onNotify(`Solicitud registrada (${created.id}) en tu Panel Partner.`);
+      const idemKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const receipt = await api.createPublicLead(
+        {
+          clientName: leadName.trim(),
+          clientType:
+            selectedTariffLabel.isEnterprise ||
+            selectedTariffLabel.supplyType === 'luz_30td' ||
+            telSegment === 'empresa'
+              ? 'empresa'
+              : 'hogar',
+          contactPhone: leadPhone.trim(),
+          postalCode: taxInfo.postalCode,
+          supplyType: selectedTariffLabel.supplyType,
+          cupsOrLine: selectedTariffLabel.isEnterprise
+            ? `${b2bReq.sitesCount} sede(s) · ${b2bReq.mobileLinesCount} línea(s)`
+            : 'Pendiente de factura',
+          currentProvider: currentOperator !== 'Otro' ? currentOperator : 'Por confirmar',
+          targetProvider: selectedTariffLabel.provider,
+          targetTariffName: selectedTariffLabel.name,
+          rgpdAuditConsent: leadConsentAudit,
+          rgpdGuardianConsent: leadConsentGuardian,
+          rgpdCommsConsent: leadConsentComms,
+          consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+          sourceChannel: 'comparador',
+          collaboratorCode: activeRefCode || undefined,
+          notes: selectedTariffLabel.notes || 'Solicitud enviada desde el Super-Comparador.',
+        },
+        idemKey
+      );
+      onNotify(`Solicitud registrada (${receipt.leadId}). Consentimiento archivado.`);
       setSelectedTariffLabel(null);
       setLeadName('');
       setLeadPhone('');
+      setLeadConsentAudit(false);
+      setLeadConsentGuardian(false);
+      setLeadConsentComms(false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error registrando solicitud');
+    } finally {
+      setSubmittingLead(false);
     }
   };
 
@@ -459,8 +485,6 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                             provider: tariff.provider,
                             name: tariff.name,
                             supplyType: tariff.vertical,
-                            grossCommission: tariff.estimatedChannelCommissionEur,
-                            clawbackMonths: tariff.clawbackMonths,
                           })
                         }
                       >
@@ -550,8 +574,6 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                             provider: tariff.provider,
                             name: tariff.name,
                             supplyType: 'gas',
-                            grossCommission: tariff.estimatedChannelCommissionEur,
-                            clawbackMonths: tariff.clawbackMonths,
                           })
                         }
                       >
@@ -688,8 +710,6 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                               provider: tariff.provider,
                               name: tariff.name,
                               supplyType: 'teleco',
-                              grossCommission: tariff.estimatedChannelCommissionEur,
-                              clawbackMonths: tariff.clawbackMonths,
                             })
                           }
                         >
@@ -1133,8 +1153,6 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                               provider: ev.providersLabel,
                               name: ev.title,
                               supplyType: 'teleco',
-                              grossCommission: ev.estimatedChannelCommissionEur,
-                              clawbackMonths: ev.clawbackMonths,
                               isEnterprise: true,
                               notes: `Teleco B2B (${ev.verificationStatus}): ${b2bReq.sitesCount} sede(s), ${b2bReq.mobileLinesCount} móviles, VoIP=${b2bReq.needsCentralitaVoip ? b2bReq.extensionsCount : 0} ext., IA=${b2bReq.needsAiReception ? b2bReq.estimatedAiMinutesMonth : 0} min.`,
                             })
@@ -1163,7 +1181,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                 type="number"
                 className="input tabular"
                 value={kwhMonth}
-                onChange={(e) => setKwhMonth(Math.max(50, Number(e.target.value) || 0))}
+                onChange={(e) => setKwhMonth(Math.max(0, Number(e.target.value) || 0))}
               />
             </div>
             <div className="field">
@@ -1185,102 +1203,148 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
               <select id="combo-lines" className="select" value={minLines} onChange={(e) => setMinLines(Number(e.target.value))}>
                 <option value={1}>1 línea móvil</option>
                 <option value={2}>2 líneas móviles</option>
+                <option value={3}>3+ líneas móviles</option>
               </select>
             </div>
           </div>
 
-          <div className="finding-row ok" style={{ padding: 20 }}>
-            <div className="row-wrap">
-              <Sparkles size={22} className="text-emerald" />
+          {!comboResult.compatible || !comboResult.freeCombo ? (
+            <div className="finding-row warning" style={{ padding: 20 }}>
               <div>
-                <h2 style={{ fontSize: '1.2rem' }}>
-                  Gana el <strong>{comboResult.winner === 'libre' ? 'Combo Libre (separado)' : 'Pack Convergente'}</strong> por{' '}
-                  {comboResult.annualDifferenceEur.toFixed(0)} €/año
-                </h2>
-                <p className="text-secondary" style={{ fontSize: '0.88rem' }}>
-                  {comboResult.winner === 'libre'
-                    ? 'Aunque los packs unificados aplican descuento cruzado, contratar la mejor eléctrica y la mejor operadora por separado te sale más barato este año.'
-                    : 'El descuento por unificar energía y telecomunicaciones supera en este perfil al combo de dos compañías independientes.'}
-                </p>
+                <strong>Sin combinación compatible:</strong>{' '}
+                {comboResult.incompatibilityReason ||
+                  'No existen tarifas verificadas simultáneas para tus requisitos en este código postal.'}
               </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="finding-row ok" style={{ padding: 20 }}>
+                <div className="row-wrap">
+                  <Sparkles size={22} className="text-emerald" />
+                  <div>
+                    <h2 style={{ fontSize: '1.2rem' }}>
+                      {comboResult.convergent ? (
+                        <>
+                          Gana el{' '}
+                          <strong>{comboResult.winner === 'libre' ? 'Combo Libre (separado)' : 'Pack Convergente'}</strong>{' '}
+                          por {comboResult.annualDifferenceEur.toFixed(0)} €/año
+                        </>
+                      ) : (
+                        'Solo disponible Combo Libre (sin pack convergente compatible)'
+                      )}
+                    </h2>
+                    <p className="text-secondary" style={{ fontSize: '0.88rem' }}>
+                      {comboResult.incompatibilityReason
+                        ? comboResult.incompatibilityReason
+                        : comboResult.winner === 'libre'
+                          ? 'Aunque los packs unificados aplican descuento cruzado, contratar la mejor eléctrica y la mejor operadora por separado sale más económico este año.'
+                          : 'El descuento por unificar energía y telecomunicaciones supera en este perfil al combo de dos compañías independientes.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-          <div className="grid-2">
-            <div
-              className="card stack-md"
-              style={{
-                borderColor: comboResult.winner === 'libre' ? 'var(--emerald)' : undefined,
-                borderWidth: comboResult.winner === 'libre' ? 2 : 1,
-              }}
-            >
-              <div className="row-between">
-                <h3>Opción A · Combo Libre Óptimo</h3>
-                {comboResult.winner === 'libre' && <span className="tag tag-emerald">Ganadora</span>}
-              </div>
-              <div className="stack-sm text-secondary">
-                <div className="row-between">
-                  <span><Zap size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.freeCombo.energyProvider} — {comboResult.freeCombo.energyTariff}</span>
-                  <strong className="tabular">{comboResult.freeCombo.energyAnnualEur.toFixed(0)} €/año</strong>
+              <div className="grid-2">
+                <div
+                  className="card stack-md"
+                  style={{
+                    borderColor: comboResult.winner === 'libre' ? 'var(--emerald)' : undefined,
+                    borderWidth: comboResult.winner === 'libre' ? 2 : 1,
+                  }}
+                >
+                  <div className="row-between">
+                    <h3>Opción A · Combo Libre Óptimo</h3>
+                    {comboResult.winner === 'libre' && <span className="tag tag-emerald">Ganadora</span>}
+                  </div>
+                  <div className="stack-sm text-secondary">
+                    <div className="row-between">
+                      <span>
+                        <Zap size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.freeCombo.energyProvider} —{' '}
+                        {comboResult.freeCombo.energyTariff}
+                      </span>
+                      <strong className="tabular">{comboResult.freeCombo.energyAnnualEur.toFixed(0)} €/año</strong>
+                    </div>
+                    <div className="row-between">
+                      <span>
+                        <Smartphone size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.freeCombo.telecomProvider} —{' '}
+                        {comboResult.freeCombo.telecomTariff}
+                      </span>
+                      <strong className="tabular">{comboResult.freeCombo.telecomAnnualEur.toFixed(0)} €/año</strong>
+                    </div>
+                  </div>
+                  <div className="row-between" style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+                    <span>Coste total combinado ({taxInfo.taxName})</span>
+                    <span className="kpi-value text-emerald" style={{ fontSize: '1.45rem', marginTop: 0 }}>
+                      {comboResult.freeCombo.totalMonthlyEur.toFixed(2)} €/mes
+                    </span>
+                  </div>
+                  <div className="text-muted tabular" style={{ textAlign: 'right' }}>
+                    {comboResult.freeCombo.totalAnnualEur.toFixed(0)} €/año
+                  </div>
                 </div>
-                <div className="row-between">
-                  <span><Smartphone size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.freeCombo.telecomProvider} — {comboResult.freeCombo.telecomTariff}</span>
-                  <strong className="tabular">{comboResult.freeCombo.telecomAnnualEur.toFixed(0)} €/año</strong>
-                </div>
-              </div>
-              <div className="row-between" style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
-                <span>Coste total combinado ({taxInfo.taxName})</span>
-                <span className="kpi-value text-emerald" style={{ fontSize: '1.45rem', marginTop: 0 }}>
-                  {comboResult.freeCombo.totalMonthlyEur.toFixed(2)} €/mes
-                </span>
-              </div>
-              <div className="text-muted tabular" style={{ textAlign: 'right' }}>
-                {comboResult.freeCombo.totalAnnualEur.toFixed(0)} €/año
-              </div>
-            </div>
 
-            <div
-              className="card stack-md"
-              style={{
-                borderColor: comboResult.winner === 'convergente' ? 'var(--emerald)' : undefined,
-                borderWidth: comboResult.winner === 'convergente' ? 2 : 1,
-              }}
-            >
-              <div className="row-between">
-                <h3>Opción B · {comboResult.convergent.groupName}</h3>
-                {comboResult.winner === 'convergente' && <span className="tag tag-emerald">Ganadora</span>}
+                {comboResult.convergent ? (
+                  <div
+                    className="card stack-md"
+                    style={{
+                      borderColor: comboResult.winner === 'convergente' ? 'var(--emerald)' : undefined,
+                      borderWidth: comboResult.winner === 'convergente' ? 2 : 1,
+                    }}
+                  >
+                    <div className="row-between">
+                      <h3>Opción B · {comboResult.convergent.groupName}</h3>
+                      {comboResult.winner === 'convergente' && <span className="tag tag-emerald">Ganadora</span>}
+                    </div>
+                    <div className="stack-sm text-secondary">
+                      <div className="row-between">
+                        <span>
+                          <Zap size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.convergent.energyProvider} —{' '}
+                          {comboResult.convergent.energyTariff}
+                        </span>
+                        <strong className="tabular">{comboResult.convergent.energyAnnualEur.toFixed(0)} €/año</strong>
+                      </div>
+                      <div className="row-between">
+                        <span>
+                          <Smartphone size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.convergent.telecomProvider} —{' '}
+                          {comboResult.convergent.telecomTariff}
+                        </span>
+                        <strong className="tabular">{comboResult.convergent.telecomAnnualEur.toFixed(0)} €/año</strong>
+                      </div>
+                      <div className="row-between text-emerald">
+                        <span>Descuento cruzado anual (sin doble cómputo)</span>
+                        <strong className="tabular">−{comboResult.convergent.bundleDiscountAnnualEur.toFixed(0)} €/año</strong>
+                      </div>
+                    </div>
+                    <div className="row-between" style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+                      <span>Coste total pack ({taxInfo.taxName})</span>
+                      <span className="kpi-value" style={{ fontSize: '1.45rem', marginTop: 0 }}>
+                        {comboResult.convergent.totalMonthlyEur.toFixed(2)} €/mes
+                      </span>
+                    </div>
+                    <div className="text-muted tabular" style={{ textAlign: 'right' }}>
+                      {comboResult.convergent.totalAnnualEur.toFixed(0)} €/año
+                    </div>
+                  </div>
+                ) : (
+                  <div className="card-stone stack-sm" style={{ justifyContent: 'center' }}>
+                    <h3>Opción B · Pack Convergente</h3>
+                    <p className="text-secondary" style={{ fontSize: '0.88rem' }}>
+                      No hay oferta convergente luz+fibra verificada que cumpla estos requisitos en {taxInfo.province}.
+                    </p>
+                  </div>
+                )}
               </div>
-              <div className="stack-sm text-secondary">
-                <div className="row-between">
-                  <span><Zap size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.convergent.energyProvider} — {comboResult.convergent.energyTariff}</span>
-                  <strong className="tabular">{comboResult.convergent.energyAnnualEur.toFixed(0)} €/año</strong>
-                </div>
-                <div className="row-between">
-                  <span><Smartphone size={14} style={{ verticalAlign: 'middle' }} /> {comboResult.convergent.telecomProvider} — {comboResult.convergent.telecomTariff}</span>
-                  <strong className="tabular">{comboResult.convergent.telecomAnnualEur.toFixed(0)} €/año</strong>
-                </div>
-                <div className="row-between text-emerald">
-                  <span>Descuento cruzado anual</span>
-                  <strong className="tabular">−{comboResult.convergent.bundleDiscountAnnualEur.toFixed(0)} €/año</strong>
-                </div>
-              </div>
-              <div className="row-between" style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
-                <span>Coste total pack ({taxInfo.taxName})</span>
-                <span className="kpi-value" style={{ fontSize: '1.45rem', marginTop: 0 }}>
-                  {comboResult.convergent.totalMonthlyEur.toFixed(2)} €/mes
-                </span>
-              </div>
-              <div className="text-muted tabular" style={{ textAlign: 'right' }}>
-                {comboResult.convergent.totalAnnualEur.toFixed(0)} €/año
-              </div>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* Modal / Panel rápido de solicitud */}
+      {/* Modal de solicitud con consentimientos RGPD granulares desmarcados por defecto */}
       {selectedTariffLabel && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lead-modal-title"
           style={{
             position: 'fixed',
             inset: 0,
@@ -1291,8 +1355,8 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
             padding: 16,
           }}
         >
-          <form className="card-elevated stack-md" style={{ width: '100%', maxWidth: 460 }} onSubmit={handleSubmitQuickLead}>
-            <h3>Solicitar estudio de {selectedTariffLabel.provider}</h3>
+          <form className="card-elevated stack-md" style={{ width: '100%', maxWidth: 480 }} onSubmit={handleSubmitQuickLead}>
+            <h3 id="lead-modal-title">Solicitar estudio de {selectedTariffLabel.provider}</h3>
             <p className="text-muted">{selectedTariffLabel.name} · CP {taxInfo.postalCode} ({taxInfo.province})</p>
             <div className="field">
               <label htmlFor="lead-modal-name">Nombre o empresa *</label>
@@ -1302,12 +1366,44 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
               <label htmlFor="lead-modal-phone">Teléfono / WhatsApp *</label>
               <input id="lead-modal-phone" className="input" required value={leadPhone} onChange={(e) => setLeadPhone(e.target.value)} />
             </div>
+            <div className="stack-xs" style={{ fontSize: '0.82rem' }}>
+              <label className="checkbox-line">
+                <input
+                  id="lead-modal-consent-audit"
+                  type="checkbox"
+                  checked={leadConsentAudit}
+                  onChange={(e) => setLeadConsentAudit(e.target.checked)}
+                />
+                <span>
+                  Consiento el tratamiento de mis datos conforme a la política RGPD ({BRAND_CONFIG.consentPolicyVersion})
+                  para realizar este estudio sin compromiso. *
+                </span>
+              </label>
+              <label className="checkbox-line">
+                <input
+                  id="lead-modal-consent-guardian"
+                  type="checkbox"
+                  checked={leadConsentGuardian}
+                  onChange={(e) => setLeadConsentGuardian(e.target.checked)}
+                />
+                <span>Deseo recibir aviso opcional antes de fin de permanencia o promoción (revocable).</span>
+              </label>
+              <label className="checkbox-line">
+                <input
+                  id="lead-modal-consent-comms"
+                  type="checkbox"
+                  checked={leadConsentComms}
+                  onChange={(e) => setLeadConsentComms(e.target.checked)}
+                />
+                <span>Acepto comunicaciones informativas opcionales por correo/mensajería.</span>
+              </label>
+            </div>
             <div className="row-between">
               <button type="button" className="btn btn-ghost" onClick={() => setSelectedTariffLabel(null)}>
                 Cancelar
               </button>
-              <button id="lead-modal-submit" type="submit" className="btn btn-primary">
-                Confirmar solicitud sin compromiso
+              <button id="lead-modal-submit" type="submit" className="btn btn-primary" disabled={submittingLead || !leadConsentAudit}>
+                {submittingLead ? 'Enviando...' : 'Confirmar solicitud'}
               </button>
             </div>
           </form>

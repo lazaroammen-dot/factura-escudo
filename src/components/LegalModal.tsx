@@ -13,7 +13,7 @@ interface LegalModalProps {
 const TITLES: Record<LegalDocType, string> = {
   aviso: 'Aviso Legal y Condiciones del Servicio',
   privacidad: 'Política de Privacidad (RGPD / LOPDGDD)',
-  cookies: 'Política de Cookies',
+  cookies: 'Política de Cookies y Almacenamiento Local',
   metodologia: 'Metodología de Comparación Independiente',
 };
 
@@ -60,29 +60,33 @@ export const LegalModal: React.FC<LegalModalProps> = ({ docType, honestyThreshol
 
         {docType === 'aviso' && (
           <div className="stack-sm text-secondary" style={{ fontSize: '0.92rem' }}>
+            {BRAND_CONFIG.pendingLegalApproval && (
+              <div className="alert-banner alert-warning">
+                <div>
+                  <strong>Entorno en revisión previa al lanzamiento:</strong> Los datos identificativos del titular, NIF,
+                  domicilio y canales de contacto reales están pendientes de aprobación expresa antes de admitir clientes reales.
+                </div>
+              </div>
+            )}
             <p>
               <strong>Titular del sitio web:</strong> {BRAND_CONFIG.legalEntity} · NIF {BRAND_CONFIG.nif} ·{' '}
-              {BRAND_CONFIG.address} · Correo de contacto: <strong>{BRAND_CONFIG.email}</strong>.
+              {BRAND_CONFIG.address} · Contacto RGPD: <strong>{BRAND_CONFIG.email}</strong>.
             </p>
             <p>
               <strong>Objeto y ámbito:</strong> {BRAND_CONFIG.name} presta un servicio informativo de comparación,
-              auditoría de facturas y pre-contabilización de suministros de energía (luz y gas) y telecomunicaciones
-              para hogares, autónomos y empresas en toda España ({BRAND_CONFIG.coverage}).
+              auditoría técnica de facturas y pre-contabilización de suministros de energía (luz y gas) y telecomunicaciones
+              para hogares, autónomos y empresas en España ({BRAND_CONFIG.coverage}).
             </p>
             <p>
-              <strong>Gratuidad y modelo de ingresos:</strong> El análisis y la gestión administrativa del cambio son
-              gratuitos para el consumidor final. Cuando el usuario solicita voluntariamente contratar una oferta
-              comisionable a través de nuestra red de intermediación, recibimos una comisión de la compañía
-              correspondiente sin encarecer la tarifa oficial del cliente.
+              <strong>Transparencia de ingresos y afiliación:</strong> El diagnóstico público es gratuito. Cuando el usuario
+              solicita voluntariamente contratar una oferta comisionable a través de la red de intermediación, se puede
+              percibir una comisión de la comercializadora u operadora sin incrementar el precio oficial del cliente.
+              Las ofertas de referencia sin comisión (PVPC, TUR, O2, DIGI) se muestran en igualdad de condiciones y el
+              orden de resultados nunca se altera por comisiones.
             </p>
             <p>
-              <strong>Carácter orientativo:</strong> Los cálculos e importes mostrados tienen carácter estimativo y no
-              constituyen una oferta contractual vinculante. Las condiciones definitivas serán siempre las que figuren
-              en el contrato de la comercializadora u operadora en el momento de la firma.
-            </p>
-            <p className="text-muted">
-              Nota: Los datos identificativos del titular pueden actualizarse antes del lanzamiento definitivo desde la
-              configuración de marca.
+              <strong>Carácter orientativo:</strong> Los cálculos estimados no constituyen una oferta contractual vinculante.
+              Las condiciones definitivas serán las del contrato oficial suscrito con el proveedor correspondiente.
             </p>
           </div>
         )}
@@ -90,32 +94,42 @@ export const LegalModal: React.FC<LegalModalProps> = ({ docType, honestyThreshol
         {docType === 'privacidad' && (
           <div className="stack-sm text-secondary" style={{ fontSize: '0.92rem' }}>
             <p>
-              <strong>Responsable del tratamiento:</strong> {BRAND_CONFIG.legalEntity} ({BRAND_CONFIG.email}), en
-              cumplimiento del Reglamento (UE) 2016/679 (RGPD) y la Ley Orgánica 3/2018 (LOPDGDD).
+              <strong>Responsable del tratamiento (Política {BRAND_CONFIG.consentPolicyVersion}):</strong>{' '}
+              {BRAND_CONFIG.legalEntity} ({BRAND_CONFIG.email}), conforme al Reglamento (UE) 2016/679 (RGPD) y la Ley Orgánica 3/2018 (LOPDGDD).
             </p>
             <p>
-              <strong>Diagnóstico sin almacenamiento invasivo:</strong> La lectura de códigos QR oficiales de la CNMC
-              se ejecuta directamente en tu navegador. En el análisis de facturas en PDF no utilizamos ni conservamos
-              DNI ni IBAN para mostrar el resultado inicial de ahorro.
-            </p>
-            <p>
-              <strong>Finalidades separadas con consentimiento granular:</strong>
+              <strong>Minimización y procesamiento de facturas:</strong>
             </p>
             <ul style={{ margin: '0 0 0 18px', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <li><strong>Estudio precontractual (base: medidas precontractuales):</strong> atender tu solicitud de auditoría o cambio de tarifa.</li>
-              <li><strong>Guardián de Renovaciones (consentimiento opcional):</strong> avisarte antes del vencimiento de tu contrato o subida promocional.</li>
-              <li><strong>Alertas informativas (consentimiento opcional):</strong> comunicaciones por email o WhatsApp, revocables en cualquier momento.</li>
+              <li>
+                <strong>QR CNMC y CSV Datadis:</strong> se procesan íntegramente en tu navegador sin enviarse al servidor.
+              </li>
+              <li>
+                <strong>Facturas en PDF:</strong> al subir un PDF, el archivo se envía temporalmente en memoria al servidor
+                exclusivamente para extraer texto técnico (consumos, potencias, periodo e importe) y se descarta de inmediato
+                tras la respuesta; no se guarda en disco ni se devuelven textos completos con DNI o IBAN.
+              </li>
+              <li>
+                <strong>Enlaces compartidos (<span className="mono">?estudio=</span>):</strong> son opcionales y utilizan
+                codificación Base64URL (<strong>no cifrada</strong>). Aunque excluyen CUPS, nombre y teléfono, la combinación
+                de código postal, consumo e importe puede resultar identificable; solo debes compartirlos de forma voluntaria
+                y puedes enmascarar tu código postal a nivel provincial.
+              </li>
             </ul>
             <p>
-              <strong>No cesión a terceros ni call-centers:</strong> Nunca vendemos ni cedemos tu teléfono a redes de
-              telemarketing externo. Solo se comunican datos al proveedor elegido cuando tú autorizas expresamente la
-              tramitación del contrato.
+              <strong>Consentimientos granulares, voluntarios y revocables:</strong> Ninguna casilla aparece premarcada.
+              Registramos fecha, hora y versión de la política aceptada:
             </p>
+            <ul style={{ margin: '0 0 0 18px', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <li><strong>Estudio precontractual (necesario si solicitas contacto):</strong> valorar tu solicitud de ahorro o cotización.</li>
+              <li><strong>Guardián de Renovaciones (opcional):</strong> avisarte antes del fin de permanencia o promoción.</li>
+              <li><strong>Comunicaciones informativas (opcional):</strong> alertas por correo o mensajería, revocables en cualquier momento.</li>
+            </ul>
             <p>
-              <strong>Plazos y derechos:</strong> Conservamos los datos durante el estudio solicitado o la vigencia del
-              contrato (y plazos legales de prescripción). Puedes ejercer tus derechos de acceso, rectificación,
-              supresión, oposición, limitación y portabilidad escribiendo a <strong>{BRAND_CONFIG.email}</strong>, o
-              reclamar ante la Agencia Española de Protección de Datos (AEPD).
+              <strong>Plazos de conservación y derechos:</strong> Los datos de solicitud se conservan durante el estudio o vigencia
+              de la relación y los plazos legales aplicables (máximo 12 meses para solicitudes sin contratación salvo obligación legal).
+              Puedes ejercer acceso, rectificación, supresión, oposición, limitación y portabilidad en{' '}
+              <strong>{BRAND_CONFIG.email}</strong> o reclamar ante la Agencia Española de Protección de Datos (AEPD).
             </p>
           </div>
         )}
@@ -123,42 +137,39 @@ export const LegalModal: React.FC<LegalModalProps> = ({ docType, honestyThreshol
         {docType === 'cookies' && (
           <div className="stack-sm text-secondary" style={{ fontSize: '0.92rem' }}>
             <p>
-              En {BRAND_CONFIG.name} priorizamos la privacidad y la velocidad de carga. Actualmente esta web utiliza{' '}
-              <strong>únicamente almacenamiento técnico estrictamente necesario</strong> en la sesión del navegador para:
+              En {BRAND_CONFIG.name} <strong>no instalamos cookies publicitarias ni de seguimiento de terceros</strong>, y{' '}
+              <strong>no almacenamos carteras de clientes ni datos personales en <span className="mono">localStorage</span></strong>.
             </p>
+            <p>Únicamente empleamos mecanismos técnicos estrictamente necesarios:</p>
             <ul style={{ margin: '0 0 0 18px', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <li>Recordar que has cerrado el aviso informativo de cookies técnicas.</li>
-              <li>Mantener la atribución del código de colaborador (<span className="mono">?ref=</span>) si accediste mediante un enlace de referido.</li>
+              <li>
+                <strong>Sesión de área privada (solo usuarios autenticados):</strong> cookie de sesión <span className="mono">HttpOnly; SameSite=Strict</span> y
+                token anti-CSRF estrictamente necesarios para acceder a paneles privados protegidos.
+              </li>
+              <li>
+                <strong>Preferencia de aviso informativo y código referido (<span className="mono">?ref=</span>):</strong> almacenados
+                en el navegador sin perfilado publicitario.
+              </li>
             </ul>
-            <p>
-              <strong>No instalamos cookies publicitarias invasivas de terceros</strong> ni rastreamos tu navegación fuera
-              de este portal. Puedes borrar o bloquear el almacenamiento local en cualquier momento desde la
-              configuración de tu navegador.
-            </p>
           </div>
         )}
 
         {docType === 'metodologia' && (
           <div className="stack-sm text-secondary" style={{ fontSize: '0.92rem' }}>
             <p>
-              <strong>Ordenación estricta por coste real anual (12 meses):</strong> Todas las tablas del comparador y
-              del auditor se ordenan de menor a mayor coste total estimado para tu perfil de consumo, nunca según la
-              comisión recibida.
+              <strong>Ordenación estricta por coste real anual (12 meses) y TCO a 24 meses:</strong> Las ofertas verificadas
+              y vigentes se ordenan de menor a mayor coste total estimado para tu perfil real, sin que ninguna comisión interna
+              altere el ranking. Las ofertas caducadas o sin verificación pública no entran en el ranking definitivo.
             </p>
             <p>
-              <strong>Fiscalidad real por territorio:</strong> Al introducir tu código postal aplicamos automáticamente
-              IVA (Península y Baleares), IGIC (Canarias: 0% doméstico ≤10 kW, 3% negocios y 7% telefonía) o IPSI (Ceuta
-              y Melilla), más el Impuesto Especial sobre la Electricidad (IEE) y alquiler de contador en luz.
+              <strong>Fiscalidad regional:</strong> Aplicamos IVA (Península y Baleares), IGIC (Canarias: 0% eléctrico doméstico ≤10 kW,
+              3% profesional, 7% telecomunicaciones) o IPSI (Ceuta y Melilla), además del IEE y alquiler de contador en energía.
             </p>
             <p>
-              <strong>Referencias sin comisión incluidas:</strong> Mostramos de forma visible tarifas oficiales o
-              low-cost aunque no generen comisión (<strong>PVPC regulada, TUR Gas, DIGI y O2</strong>) para que puedas
-              contrastar objetivamente cada alternativa.
-            </p>
-            <p>
-              <strong>Regla de Honestidad Radical:</strong> Si tienes Bono Social activo o el ahorro anual estimado no
-              supera nuestro umbral de <strong>{honestyThreshold} €/año</strong>, nuestro motor te recomienda
-              expresamente <strong>NO cambiar de compañía</strong>.
+              <strong>Criterio de precisión y honestidad:</strong> Si faltan datos indispensables de extracción, el documento
+              es un abono, falta desglose de 6 periodos en 3.0TD, no existe cobertura en tu zona o el ahorro anual no supera{' '}
+              <strong>{honestyThreshold} €/año</strong>, el motor bloquea el ahorro inventado o recomienda expresamente{' '}
+              <strong>NO cambiar</strong>.
             </p>
           </div>
         )}

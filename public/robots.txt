@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
-
-Sitemap: https://factura-escudo.vercel.app/sitemap.xml
+Disallow: /api/
+Disallow: /*?modo=
+Disallow: /*?estudio=

@@ -3,38 +3,43 @@ export interface BrandConfig {
   shortName: string;
   domain: string;
   tagline: string;
+  pendingLegalApproval: boolean;
+  consentPolicyVersion: string;
   legalEntity: string;
   nif: string;
   address: string;
   coverage: string;
   email: string;
   phoneDisplay: string;
-  whatsappNumber: string; // Formato internacional sin + ni espacios
+  whatsappNumber: string; // Solo configurar cuando el titular apruebe número real
   schedule: string;
   defaults: {
-    partnerSplitPercent: number; // % para ti (captador digital)
-    clawbackReservePercent: number; // % reserva anti-decomisión
-    honestyThresholdEurYear: number; // Si ahorras menos de esto, recomendamos NO cambiar
+    partnerSplitPercent: number;
+    clawbackReservePercent: number;
+    honestyThresholdEurYear: number;
     catalogUpdatedDate: string;
   };
 }
 
 /**
- * ARCHIVO ÚNICO DE MARCA Y REPARTO COMERCIAL
- * Cambia estos valores cuando registres tu dominio definitivo y firmes el acuerdo con tu partner.
+ * ARCHIVO ÚNICO DE MARCA Y DATOS LEGALES
+ * Los datos identificativos del titular permanecen marcados como pendientes de aprobación
+ * hasta la validación legal previa al lanzamiento comercial.
  */
 export const BRAND_CONFIG: BrandConfig = {
   name: 'FacturaEscudo',
   shortName: 'FE',
   domain: 'facturaescudo.es',
   tagline: 'Auditoría independiente, comparador real y pre-contabilización de energía y telefonía',
-  legalEntity: 'FacturaEscudo S.L. (marca provisional editable)',
-  nif: 'B00000000',
-  address: 'Calle Ejemplo 12, 28010 Madrid',
+  pendingLegalApproval: true,
+  consentPolicyVersion: '2027-01-v2',
+  legalEntity: '[Titular pendiente de aprobación legal]',
+  nif: '[NIF pendiente de aprobación]',
+  address: '[Domicilio social pendiente de aprobación]',
   coverage: 'Servicio en toda España (Península, Baleares, Canarias, Ceuta y Melilla)',
-  email: 'hola@facturaescudo.es',
-  phoneDisplay: '900 000 000',
-  whatsappNumber: '34600000000',
+  email: '[Correo RGPD pendiente de aprobación]',
+  phoneDisplay: 'Canal directo pendiente de activación',
+  whatsappNumber: '',
   schedule: 'Lunes a viernes de 9:00 a 20:00 (sin call-centers externos)',
   defaults: {
     partnerSplitPercent: 70,
@@ -46,5 +51,6 @@ export const BRAND_CONFIG: BrandConfig = {
 
 export function buildWhatsAppLink(message: string, phoneOverride?: string): string {
   const digits = (phoneOverride || BRAND_CONFIG.whatsappNumber).replace(/[^\d]/g, '');
+  if (!digits) return '';
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }

@@ -18,7 +18,16 @@ export interface PostalTaxInfo {
   fiberNote: string;
 }
 
-export interface ElectricityTariff {
+export interface TariffCatalogMeta {
+  verificationStatus?: PriceVerificationStatus;
+  verifiedAt?: string;
+  validUntil?: string;
+  sourceUrl?: string;
+  priceBasis?: TaxPriceBasis;
+  eligibilityNote?: string;
+}
+
+export interface ElectricityTariff extends TariffCatalogMeta {
   id: string;
   vertical: 'luz_20td' | 'luz_30td';
   provider: string;
@@ -27,24 +36,32 @@ export interface ElectricityTariff {
   priceP1: number; // €/kWh Punta
   priceP2: number; // €/kWh Llano
   priceP3: number; // €/kWh Valle
+  priceP4?: number; // €/kWh 3.0TD P4
+  priceP5?: number; // €/kWh 3.0TD P5
+  priceP6?: number; // €/kWh 3.0TD P6
   powerP1Year: number; // €/kW·año
   powerP2Year: number; // €/kW·año
+  powerP3Year?: number;
+  powerP4Year?: number;
+  powerP5Year?: number;
+  powerP6Year?: number;
   surplusPrice?: number; // €/kWh excedentes solares
   virtualBattery?: boolean;
+  virtualBatteryMonthlyFeeEur?: number;
   permanenceMonths: number;
   greenEnergy: boolean;
   crossDiscountTelecoEurMonth?: number; // Dto. si contrata teleco del mismo grupo
   crossBundleProviderId?: string;
   isReferenceNoCommission: boolean;
-  estimatedChannelCommissionEur: number; // Comisión bruta estimada del canal maestro
-  clawbackMonths: number;
+  estimatedChannelCommissionEur?: number; // Solo privado en Partner/Admin (nunca en catálogo público)
+  clawbackMonths?: number;
   notes: string;
   score: number; // Nota multicriterio 0-10
   updatedAt: string;
   regionsAvailable: FiscalRegime[];
 }
 
-export interface GasTariff {
+export interface GasTariff extends TariffCatalogMeta {
   id: string;
   vertical: 'gas';
   provider: string;
@@ -54,14 +71,15 @@ export interface GasTariff {
   energyEurKwh: number;
   permanenceMonths: number;
   isReferenceNoCommission: boolean;
-  estimatedChannelCommissionEur: number;
-  clawbackMonths: number;
+  estimatedChannelCommissionEur?: number;
+  clawbackMonths?: number;
   notes: string;
   score: number;
   updatedAt: string;
+  regionsAvailable?: FiscalRegime[];
 }
 
-export interface TelecomTariff {
+export interface TelecomTariff extends TariffCatalogMeta {
   id: string;
   vertical: 'teleco';
   segment: 'hogar' | 'empresa';
@@ -82,8 +100,8 @@ export interface TelecomTariff {
   crossDiscountEnergyEurMonth?: number; // Dto. si contrata luz+gas del grupo
   crossBundleGroup?: string;
   isReferenceNoCommission: boolean;
-  estimatedChannelCommissionEur: number;
-  clawbackMonths: number;
+  estimatedChannelCommissionEur?: number;
+  clawbackMonths?: number;
   notes: string;
   score: number;
   updatedAt: string;
@@ -91,6 +109,37 @@ export interface TelecomTariff {
 }
 
 export type AnyTariff = ElectricityTariff | GasTariff | TelecomTariff;
+
+export type ExtractionFieldConfidence = 'high' | 'medium' | 'low' | 'none';
+export type ExtractionFieldSource =
+  | 'qr_cnmc'
+  | 'pdf_text'
+  | 'datadis_csv'
+  | 'manual'
+  | 'sample'
+  | 'missing';
+
+export interface ExtractedFieldMeta<T = string | number | boolean> {
+  value: T | null;
+  source: ExtractionFieldSource;
+  confidence: ExtractionFieldConfidence;
+  requiresConfirmation: boolean;
+  note?: string;
+}
+
+export interface DatadisCurveDiagnostics {
+  validRows: number;
+  distinctDays: number;
+  hourConvention: '0-23' | '1-24' | 'hh:mm';
+  duplicateRowsRemoved: number;
+  missingHoursEstimated: number;
+  dst23hDays: number;
+  dst25hDays: number;
+  multipleCupsDetected: boolean;
+  cupsDetectedList: string[];
+  seasonalityWarning: boolean;
+  maxHourlyKwhObserved: number;
+}
 
 export interface AuditInput {
   source: 'qr_cnmc' | 'pdf_upload' | 'image_ocr' | 'datadis_csv' | 'shared_link' | 'sample' | 'manual';
@@ -102,13 +151,30 @@ export interface AuditInput {
   cups?: string;
   postalCode: string;
   billingDays: number;
+  invoiceNumber?: string;
+  invoiceDate?: string;
+  isCreditNote?: boolean;
+  // Trazabilidad y confirmación de extracción
+  extractedFields?: Record<string, ExtractedFieldMeta>;
+  missingRequiredFields?: string[];
+  requiresUserConfirmation?: boolean;
+  extractionWarnings?: string[];
+  curveDiagnostics?: DatadisCurveDiagnostics;
   // Electricidad
   powerP1Kw?: number;
   powerP2Kw?: number;
+  powerP3Kw?: number;
+  powerP4Kw?: number;
+  powerP5Kw?: number;
+  powerP6Kw?: number;
   powerPeakMeasuredKw?: number; // Demanda maxímetro real
+  hasMeasuredMaximeter?: boolean; // Solo true si proviene de lectura real de maxímetro
   kwhP1?: number;
   kwhP2?: number;
   kwhP3?: number;
+  kwhP4?: number;
+  kwhP5?: number;
+  kwhP6?: number;
   reactivePenaltyEur?: number;
   excessPowerPenaltyEur?: number;
   hasBonoSocial?: boolean;
@@ -130,7 +196,7 @@ export interface AuditInput {
   orphanLinesCount?: number;
   orphanLineMonthlyEur?: number;
   b2bTelecomProfile?: B2BTelecomRequirements;
-  // Factura total
+  // Factura total (puede ser null si falta confirmar tras extracción)
   currentTotalEurPeriod: number;
 }
 
@@ -147,12 +213,16 @@ export interface AuditRecommendation {
   provider: string;
   name: string;
   estimatedAnnualCostEur: number;
+  estimatedAnnualNetCostEur?: number; // Base sin impuestos (relevante para deducibilidad empresa)
+  estimated24MonthsCostEur?: number; // TCO 24 meses
   estimatedMonthlyCostEur: number;
   estimatedAnnualSavingEur: number;
   isReferenceNoCommission: boolean;
   estimatedChannelCommissionEur: number;
   clawbackMonths: number;
   permanenceMonths: number;
+  verificationStatus?: PriceVerificationStatus;
+  verifiedAt?: string;
   badge?: string;
 }
 
@@ -168,7 +238,12 @@ export interface AuditResult {
   powerOptimizationSavingEur: number;
   vampireAnnualCostEur: number;
   reactiveAnnualPenaltyEur: number;
-  honestAdvice: 'CAMBIAR' | 'NO_CAMBIAR_BONO_SOCIAL' | 'NO_CAMBIAR_YA_OPTIMO';
+  honestAdvice:
+    | 'CAMBIAR'
+    | 'NO_CAMBIAR_BONO_SOCIAL'
+    | 'NO_CAMBIAR_YA_OPTIMO'
+    | 'REQUIERE_CONFIRMACION_DATOS'
+    | 'REQUIERE_REVISION_TECNICA';
   honestReason: string;
   findings: AuditFinding[];
   recommendations: AuditRecommendation[];
@@ -186,6 +261,8 @@ export interface SampleInvoice {
 
 export type ExpedienteStatus =
   | 'lead'
+  | 'validacion'
+  | 'consentimiento'
   | 'propuesta'
   | 'firmado'
   | 'tramitacion'
@@ -196,6 +273,8 @@ export type ExpedienteStatus =
 
 export interface Expediente {
   id: string;
+  tenantId?: string;
+  ownerUserId?: string;
   createdAt: string;
   clientName: string;
   clientType: AudienceMode;
@@ -219,6 +298,8 @@ export interface Expediente {
   rgpdAuditConsent: boolean;
   rgpdGuardianConsent: boolean;
   rgpdCommsConsent: boolean;
+  consentTimestamp?: string;
+  consentPolicyVersion?: string;
   sourceChannel: 'web_auditor' | 'comparador' | 'whatsapp' | 'b2b_portal' | 'manual';
   collaboratorCode?: string;
   collaboratorCommissionEur?: number;
@@ -229,6 +310,7 @@ export type CollaboratorCategory = 'fincas' | 'gestoria' | 'inmobiliaria' | 'ins
 
 export interface Collaborator {
   id: string;
+  tenantId?: string;
   code: string;
   name: string;
   category: CollaboratorCategory;
@@ -252,8 +334,9 @@ export interface ReconciliationItem {
   expectedGrossEur: number;
   reportedGrossEur: number;
   diffEur: number;
-  outcome: 'exacto' | 'discrepancia' | 'decomision' | 'huerfano';
+  outcome: 'exacto' | 'discrepancia' | 'decomision' | 'huerfano' | 'ambiguo';
   suggestedStatus?: ExpedienteStatus;
+  candidateIds?: string[];
 }
 
 export interface ReconciliationReport {
@@ -262,6 +345,7 @@ export interface ReconciliationReport {
     discrepancyCount: number;
     clawbackCount: number;
     orphanCount: number;
+    ambiguousCount?: number;
     totalExpectedEur: number;
     totalReportedEur: number;
   };
@@ -270,8 +354,13 @@ export interface ReconciliationReport {
 
 export interface B2BInvoiceRecord {
   id: string;
+  tenantId?: string;
+  ownerUserId?: string;
   createdAt: string;
   period: string; // YYYY-MM
+  invoiceNumber?: string;
+  invoiceDate?: string; // YYYY-MM-DD
+  issuerNif?: string;
   siteName: string; // Sede / local / comunidad
   supplyType: 'luz' | 'gas' | 'teleco';
   pgcAccount: '628.0' | '628.1' | '629.4';
@@ -281,12 +370,17 @@ export interface B2BInvoiceRecord {
   postalCode: string;
   taxName: 'IVA' | 'IGIC' | 'IPSI';
   taxRatePercent: number;
+  deductibleVatPercent?: number; // 0..100 prorrata / deducibilidad
+  isCreditNote?: boolean; // abono / rectificativa
   baseImponible: number;
   ieeOrSpecialTax: number;
   taxAmount: number;
   totalEur: number;
   consumptionSummary: string;
-  status: 'verificada' | 'alerta_sobrecoste' | 'optimizada';
+  contentHash?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  status: 'borrador' | 'verificada' | 'alerta_sobrecoste' | 'optimizada';
 }
 
 export interface PartnerSettings {
@@ -301,6 +395,8 @@ export interface PartnerSettings {
 
 export interface PvpcHour {
   hour: number;
+  datetime?: string;
+  timestampMs?: number;
   priceEurKwh: number;
   period: 'valle' | 'llano' | 'punta';
 }
@@ -309,6 +405,12 @@ export interface PvpcTodayData {
   dateLabel: string;
   sourceNote: string;
   isLiveRee?: boolean;
+  isDemoData?: boolean;
+  unit?: string;
+  taxesIncluded?: boolean;
+  zone?: string;
+  timezone?: string;
+  hoursCount?: number;
   updatedAtLabel?: string;
   avgPrice: number;
   minPrice: number;
@@ -328,12 +430,80 @@ export interface StoreData {
 
 export interface StoreSnapshot {
   version: string;
+  schemaVersion?: string;
+  tenantId?: string;
+  checksumSha256?: string;
   exportedAt: string;
   store: StoreData;
 }
 
+export type AuthRole = 'client' | 'partner' | 'admin';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: AuthRole;
+  tenantId: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  authConfigured: boolean;
+  csrfToken?: string;
+  user?: AuthUser;
+  persistence?: {
+    adapter: string;
+    ephemeral: boolean;
+    productionReady: boolean;
+    migrationsVersion: string;
+  };
+}
+
+export interface PublicLeadPayload {
+  clientName: string;
+  clientType: AudienceMode;
+  contactPhone: string;
+  contactEmail?: string;
+  postalCode: string;
+  supplyType: Vertical;
+  cupsOrLine?: string;
+  currentProvider?: string;
+  targetProvider?: string;
+  targetTariffName?: string;
+  rgpdAuditConsent: boolean;
+  rgpdGuardianConsent: boolean;
+  rgpdCommsConsent: boolean;
+  consentPolicyVersion: string;
+  sourceChannel: 'web_auditor' | 'comparador' | 'b2b_portal';
+  collaboratorCode?: string;
+  notes?: string;
+}
+
+export interface PublicLeadResponse {
+  leadId: string;
+  status: 'received';
+  createdAt: string;
+  consentRecordedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  tenantId: string;
+  actorId: string;
+  actorRole: string;
+  action: string;
+  resourceType: string;
+  resourceId?: string;
+  outcome: 'allowed' | 'denied' | 'error';
+  requestId: string;
+  createdAt: string;
+}
+
 export interface ComboComparisonResult {
-  convergent: {
+  compatible: boolean;
+  incompatibilityReason?: string;
+  convergent?: {
     groupName: string;
     energyProvider: string;
     energyTariff: string;
@@ -345,7 +515,7 @@ export interface ComboComparisonResult {
     totalAnnualEur: number;
     totalMonthlyEur: number;
   };
-  freeCombo: {
+  freeCombo?: {
     energyProvider: string;
     energyTariff: string;
     energyAnnualEur: number;
@@ -355,7 +525,7 @@ export interface ComboComparisonResult {
     totalAnnualEur: number;
     totalMonthlyEur: number;
   };
-  winner: 'convergente' | 'libre';
+  winner?: 'convergente' | 'libre';
   annualDifferenceEur: number;
 }
 
@@ -404,6 +574,7 @@ export interface EnterpriseTelecomOption {
   verificationStatus: PriceVerificationStatus;
   priceBasis: TaxPriceBasis;
   verifiedAt: string;
+  validUntil?: string;
   sourceLabel: string;
   sourceUrl?: string;
   wholesaleNetworks: WholesaleNetwork[];
@@ -434,8 +605,8 @@ export interface EnterpriseTelecomOption {
   exclusions: string[];
   notes: string;
   isReferenceNoCommission: boolean;
-  estimatedChannelCommissionEur: number;
-  clawbackMonths: number;
+  estimatedChannelCommissionEur?: number;
+  clawbackMonths?: number;
   updatedAt: string;
 }
 

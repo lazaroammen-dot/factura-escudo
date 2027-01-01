@@ -16,8 +16,11 @@ import {
 } from 'lucide-react';
 import { BRAND_CONFIG, buildWhatsAppLink } from '../config/brand';
 import { api } from '../lib/api';
+import { buildSafeCsv } from '../lib/csvSafe';
 import {
   AnyTariff,
+  AuthRole,
+  AuthSessionResponse,
   ElectricityTariff,
   EnterpriseTelecomCategory,
   EnterpriseTelecomOption,
@@ -28,6 +31,7 @@ import {
   PriceVerificationStatus,
   ReconciliationReport,
   StoreData,
+  StoreSnapshot,
   TaxPriceBasis,
   TelecomTariff,
   Vertical,
@@ -38,6 +42,8 @@ interface PartnerBackofficeViewProps {
   tariffs: AnyTariff[];
   enterpriseTelecom: EnterpriseTelecomOption[];
   settings: PartnerSettings;
+  userRole?: AuthRole;
+  persistenceMeta?: AuthSessionResponse['persistence'];
   onSettingsUpdated: (next: PartnerSettings) => void;
   onExpedienteCreated: (exp: Expediente) => void;
   onExpedienteUpdated: (exp: Expediente) => void;
@@ -55,6 +61,8 @@ interface PartnerBackofficeViewProps {
 
 const STATUS_META: Record<ExpedienteStatus, { label: string; tagClass: string }> = {
   lead: { label: 'Lead / Auditoría', tagClass: 'tag-neutral' },
+  validacion: { label: 'En validación', tagClass: 'tag-neutral' },
+  consentimiento: { label: 'Consentimiento verificado', tagClass: 'tag-neutral' },
   propuesta: { label: 'Propuesta enviada', tagClass: 'tag-neutral' },
   firmado: { label: 'Firmado', tagClass: 'tag-amber' },
   tramitacion: { label: 'En tramitación', tagClass: 'tag-amber' },
@@ -77,6 +85,8 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   tariffs,
   enterpriseTelecom,
   settings,
+  userRole = 'partner',
+  persistenceMeta,
   onSettingsUpdated,
   onExpedienteCreated,
   onExpedienteUpdated,
@@ -91,6 +101,7 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
   onStoreRestored,
   onNotify,
 }) => {
+  const isAdmin = userRole === 'admin';
   const backupFileRef = useRef<HTMLInputElement>(null);
   const [subTab, setSubTab] = useState<PartnerTab>('cartera');
   const [statusFilter, setStatusFilter] = useState<'TODOS' | ExpedienteStatus>('TODOS');
@@ -259,11 +270,11 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
     const rows = filtered.map((e) => [
       e.id,
       e.createdAt.slice(0, 10),
-      `"${e.clientName.replace(/"/g, '""')}"`,
+      e.clientName,
       e.clientType,
       e.supplyType,
       e.cupsOrLine,
-      `"${e.targetProvider}"`,
+      e.targetProvider,
       STATUS_META[e.status].label,
       e.grossCommissionEur.toFixed(2).replace('.', ','),
       `${e.partnerSplitPercent}%`,
@@ -273,7 +284,7 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
       e.clawbackEndDate || '',
       e.renewalAlertDate || '',
     ]);
-    const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    const csv = buildSafeCsv(headers, rows, ';');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -281,7 +292,7 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
     a.download = `liquidacion_partner_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('CSV de liquidación y conciliación con tu partner descargado.');
+    onNotify('CSV de liquidación descargado (escapado contra inyección de fórmulas).');
   };
 
   const handleRunReconcile = async () => {
@@ -607,13 +618,20 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as { store?: Partial<StoreData> } & Partial<StoreData>;
-      const payload = parsed && typeof parsed === 'object' && parsed.store ? parsed.store : parsed;
-      const restored = await api.restoreStoreSnapshot(payload);
-      onStoreRestored(restored);
-      setDraftSettings(restored.partnerSettings);
+      const parsed = JSON.parse(text) as Partial<StoreSnapshot> & Partial<StoreData>;
+      const snapshotPayload: Omit<Partial<StoreSnapshot>, 'store'> & { store: Partial<StoreData> } =
+        parsed && typeof parsed === 'object' && parsed.store
+          ? {
+              schemaVersion: parsed.schemaVersion,
+              tenantId: parsed.tenantId,
+              store: parsed.store,
+            }
+          : { store: parsed };
+      const res = await api.restoreStoreSnapshot(snapshotPayload);
+      onStoreRestored(res.store);
+      setDraftSettings(res.store.partnerSettings);
       onNotify(
-        `Copia restaurada: ${restored.tariffs.length} tarifas, ${restored.expedientes.length} expedientes y ${restored.b2bInvoices.length} facturas B2B.`
+        `Copia restaurada (backup previo automático: ${res.preBackupId}). ${res.store.tariffs.length} tarifas y ${res.store.expedientes.length} expedientes.`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'No se pudo restaurar el archivo JSON');
@@ -622,9 +640,20 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
 
   return (
     <div className="container section">
+      {persistenceMeta?.ephemeral && (
+        <div className="alert-banner alert-warning" style={{ marginBottom: 18 }} role="status">
+          <div>
+            <strong>Modo no productivo ({persistenceMeta.adapter}):</strong> El almacenamiento en este entorno serverless es
+            efímero hasta provisionar PostgreSQL persistente. No utilizar con datos reales de clientes.
+          </div>
+        </div>
+      )}
+
       <div className="section-header">
         <div>
-          <span className="section-eyebrow">Backoffice Paralelo · Conciliación con Cliente Partner</span>
+          <span className="section-eyebrow">
+            Backoffice Privado · Rol verificado: {userRole.toUpperCase()}
+          </span>
           <h1>Control de Expedientes, Conciliación y Catálogo</h1>
           <p className="section-lead">
             Acuerdo vigente: <strong>{settings.partnerName}</strong> — reparto{' '}
@@ -633,46 +662,50 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
           </p>
         </div>
         <div className="row-wrap">
-          <input
-            ref={backupFileRef}
-            id="partner-restore-file-input"
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={(e) => void handleRestoreJsonFile(e)}
-          />
-          <button
-            id="partner-backup-json"
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => void handleBackupJson()}
-            title="Descarga un archivo JSON con tarifas, expedientes, facturas B2B, colaboradores y ajustes"
-          >
-            <Download size={15} />
-            Backup JSON
-          </button>
-          <button
-            id="partner-restore-json"
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => backupFileRef.current?.click()}
-            title="Restaura una copia de seguridad completa desde JSON"
-          >
-            <Upload size={15} />
-            Restaurar JSON
-          </button>
-          <button
-            id="partner-settings-toggle"
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              setDraftSettings(settings);
-              setShowSettings((v) => !v);
-            }}
-          >
-            <Settings2 size={16} />
-            Configurar acuerdo
-          </button>
+          {isAdmin && (
+            <>
+              <input
+                ref={backupFileRef}
+                id="partner-restore-file-input"
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={(e) => void handleRestoreJsonFile(e)}
+              />
+              <button
+                id="partner-backup-json"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void handleBackupJson()}
+                title="Exclusivo admin: descarga snapshot versionado del tenant"
+              >
+                <Download size={15} />
+                Backup JSON
+              </button>
+              <button
+                id="partner-restore-json"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => backupFileRef.current?.click()}
+                title="Exclusivo admin: restaura snapshot con backup previo automático"
+              >
+                <Upload size={15} />
+                Restaurar JSON
+              </button>
+              <button
+                id="partner-settings-toggle"
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setDraftSettings(settings);
+                  setShowSettings((v) => !v);
+                }}
+              >
+                <Settings2 size={16} />
+                Configurar acuerdo
+              </button>
+            </>
+          )}
           <button
             id="partner-export-csv"
             type="button"
@@ -1146,7 +1179,7 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
                             className={`tag ${
                               item.outcome === 'exacto'
                                 ? 'tag-emerald'
-                                : item.outcome === 'decomision'
+                                : item.outcome === 'decomision' || item.outcome === 'ambiguo'
                                   ? 'tag-terracotta'
                                   : item.outcome === 'discrepancia'
                                     ? 'tag-amber'
@@ -1159,7 +1192,9 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
                                 ? 'Revisar importe'
                                 : item.outcome === 'decomision'
                                   ? 'Baja / Clawback'
-                                  : 'Huérfano'}
+                                  : item.outcome === 'ambiguo'
+                                    ? 'Ambiguo (revisar)'
+                                    : 'Huérfano'}
                           </span>
                         </td>
                       </tr>
@@ -1210,20 +1245,22 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
                 <Plus size={14} />
                 Nueva tarifa
               </button>
-              <button
-                id="catalog-reset-btn"
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  void api.resetTariffs().then((list) => {
-                    onTariffsReset(list);
-                    onNotify('Catálogo restaurado a las 29 tarifas base.');
-                  });
-                }}
-              >
-                <RotateCcw size={14} />
-                Restaurar base
-              </button>
+              {isAdmin && (
+                <button
+                  id="catalog-reset-btn"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    void api.resetTariffs().then((list) => {
+                      onTariffsReset(list);
+                      onNotify(`Catálogo restaurado a las ${list.length} tarifas base.`);
+                    });
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  Restaurar base
+                </button>
+              )}
             </div>
           </div>
 
@@ -1311,7 +1348,7 @@ export const PartnerBackofficeView: React.FC<PartnerBackofficeViewProps> = ({
                           type="number"
                           className="input tabular"
                           style={{ width: 92, padding: '6px 8px' }}
-                          value={editingCommission[t.id] ?? String(t.estimatedChannelCommissionEur)}
+                          value={editingCommission[t.id] ?? String(t.estimatedChannelCommissionEur ?? 0)}
                           onChange={(e) =>
                             setEditingCommission((prev) => ({ ...prev, [t.id]: e.target.value }))
                           }

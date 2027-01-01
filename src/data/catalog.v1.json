@@ -1,4 +1,6 @@
 {
+  "catalogVersion": "1.1.0",
+  "updatedAt": "2027-01-01",
   "tariffs": [
     {
       "id": "luz-imagina-sin-horas",
@@ -25,7 +27,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.imaginaenergia.com/tarifas-luz/",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-endesa-conecta",
@@ -52,7 +59,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.endesa.com/es/luz-y-gas/luz/conecta-de-endesa",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-octopus-relax",
@@ -76,7 +88,12 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://octopusenergy.es/tarifas",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-octopus-solar",
@@ -102,7 +119,14 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://octopusenergy.es/tarifas-solares",
+      "priceBasis": "sin_impuestos",
+      "virtualBatteryMonthlyFeeEur": 0,
+      "eligibilityNote": "Autoconsumo 2.0TD <= 15 kW con compensación simplificada + Batería Virtual."
     },
     {
       "id": "luz-gana-tramos",
@@ -129,7 +153,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://ganaenergia.com/tarifas-luz",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-visalia-fija",
@@ -155,7 +184,12 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://visalia.com/tarifas-luz/",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-pepeenergy",
@@ -182,7 +216,12 @@
         "PENINSULA",
         "BALEARES",
         "CANARIAS"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.pepeenergy.com/",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-iberdrola-online",
@@ -209,7 +248,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.iberdrola.es/luz/plan-online",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-totalenergies-aire",
@@ -236,7 +280,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.totalenergies.es/es/hogares/tarifas-luz",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-plenitude-facil",
@@ -260,7 +309,12 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://eniplenitude.es/luz/tarifa-facil/",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-pvpc-referencia",
@@ -287,7 +341,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.esios.ree.es/es/pvpc",
+      "priceBasis": "sin_impuestos"
     },
     {
       "id": "luz-30td-audax",
@@ -312,7 +371,20 @@
         "PENINSULA",
         "BALEARES",
         "CANARIAS"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.audaxrenovables.es/empresas/",
+      "priceBasis": "sin_impuestos",
+      "priceP4": 0.127,
+      "priceP5": 0.108,
+      "priceP6": 0.099,
+      "powerP3Year": 12.07,
+      "powerP4Year": 10.22,
+      "powerP5Year": 8.24,
+      "powerP6Year": 5.96,
+      "eligibilityNote": "Empresas y suministros > 15 kW (tarifa 3.0TD de 6 periodos)."
     },
     {
       "id": "luz-30td-factor",
@@ -336,7 +408,20 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.factorenergia.com/es/empresas/",
+      "priceBasis": "sin_impuestos",
+      "priceP4": 0.12,
+      "priceP5": 0.101,
+      "priceP6": 0.092,
+      "powerP3Year": 11.73,
+      "powerP4Year": 9.94,
+      "powerP5Year": 8,
+      "powerP6Year": 5.8,
+      "eligibilityNote": "Empresas y suministros > 15 kW (tarifa 3.0TD de 6 periodos)."
     },
     {
       "id": "luz-30td-endesa",
@@ -363,7 +448,20 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.endesa.com/es/empresas/luz",
+      "priceBasis": "sin_impuestos",
+      "priceP4": 0.133,
+      "priceP5": 0.145,
+      "priceP6": 0.132,
+      "powerP3Year": 12.83,
+      "powerP4Year": 10.87,
+      "powerP5Year": 8.76,
+      "powerP6Year": 6.34,
+      "eligibilityNote": "Empresas y suministros > 15 kW (tarifa 3.0TD de 6 periodos)."
     },
     {
       "id": "luz-30td-naturgy",
@@ -387,7 +485,20 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.naturgy.es/empresas/luz",
+      "priceBasis": "sin_impuestos",
+      "priceP4": 0.129,
+      "priceP5": 0.113,
+      "priceP6": 0.104,
+      "powerP3Year": 12.32,
+      "powerP4Year": 10.44,
+      "powerP5Year": 8.41,
+      "powerP6Year": 6.09,
+      "eligibilityNote": "Empresas y suministros > 15 kW (tarifa 3.0TD de 6 periodos)."
     },
     {
       "id": "gas-tur-referencia",
@@ -403,7 +514,17 @@
       "clawbackMonths": 0,
       "notes": "Referencia regulada oficial del Gobierno. Casi siempre la opción base más competitiva para hogares.",
       "score": 9.6,
-      "updatedAt": "2026-12-28"
+      "updatedAt": "2026-12-28",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.boe.es/",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.2 en red de gas natural canalizado."
     },
     {
       "id": "gas-naturgy-por-uso",
@@ -419,7 +540,17 @@
       "clawbackMonths": 6,
       "notes": "Mercado libre sin permanencia con precio fijo 12 meses. Útil si quieres evitar revisiones trimestrales.",
       "score": 8.4,
-      "updatedAt": "2026-12-28"
+      "updatedAt": "2026-12-28",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.naturgy.es/hogar/gas/tarifa_por_uso_gas",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.2 en red de gas natural canalizado."
     },
     {
       "id": "gas-endesa-conecta",
@@ -435,7 +566,17 @@
       "clawbackMonths": 6,
       "notes": "Una de las más competitivas del mercado libre sin cuota de mantenimiento obligatoria.",
       "score": 8.6,
-      "updatedAt": "2026-12-28"
+      "updatedAt": "2026-12-28",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.endesa.com/es/luz-y-gas/gas/conecta-gas",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.2 en red de gas natural canalizado."
     },
     {
       "id": "gas-totalenergies",
@@ -451,7 +592,17 @@
       "clawbackMonths": 6,
       "notes": "Fijo mensual muy contenido para pisos con agua caliente y cocina de gas (sin calefacción).",
       "score": 8.3,
-      "updatedAt": "2026-12-28"
+      "updatedAt": "2026-12-28",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.totalenergies.es/es/hogares/tarifas-gas",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.1 en red de gas natural canalizado."
     },
     {
       "id": "gas-repsol-mas",
@@ -467,7 +618,17 @@
       "clawbackMonths": 9,
       "notes": "Atractiva para consumos altos y negocios (hostelería, calderas comunitarias) + saldo en Waylet.",
       "score": 8.5,
-      "updatedAt": "2026-12-28"
+      "updatedAt": "2026-12-28",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.repsol.es/particulares/hogar/gas/",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.3 en red de gas natural canalizado."
     },
     {
       "id": "tel-digi-smart",
@@ -498,7 +659,12 @@
         "PENINSULA",
         "BALEARES",
         "CANARIAS"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.digimobil.es/fibra-optica/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-o2-600",
@@ -530,7 +696,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://o2online.es/fibra-y-movil/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-alemobil-500",
@@ -560,7 +731,12 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.alemobil.es/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-orange-antidigi",
@@ -597,7 +773,12 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.orange.es/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-visalia-600",
@@ -629,7 +810,12 @@
       "regionsAvailable": [
         "PENINSULA",
         "BALEARES"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://visalia.com/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-pepephone-1gb",
@@ -662,7 +848,12 @@
         "PENINSULA",
         "BALEARES",
         "CANARIAS"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.pepephone.com/tarifas-fibra-y-movil",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-simyo-600",
@@ -692,7 +883,12 @@
         "PENINSULA",
         "BALEARES",
         "CANARIAS"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.simyo.es/fibra-y-movil.html",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-adamo-1gb",
@@ -721,7 +917,12 @@
       "updatedAt": "2026-12-28",
       "regionsAvailable": [
         "PENINSULA"
-      ]
+      ],
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.adamo.es/",
+      "priceBasis": "iva_21_incluido"
     },
     {
       "id": "tel-sintetico-pyme",
@@ -746,7 +947,7 @@
       "isReferenceNoCommission": false,
       "estimatedChannelCommissionEur": 240,
       "clawbackMonths": 9,
-      "notes": "Ejemplo sintético orientativo. Para comparativa B2B verificada usa la pestaña Teleco Empresas.",
+      "notes": "Ejemplo sintético orientativo. Para comparar precios públicos verificados B2B usa la pestaña Teleco Empresas.",
       "score": 8.5,
       "updatedAt": "2026-12-28",
       "regionsAvailable": [
@@ -755,7 +956,63 @@
         "CANARIAS",
         "CEUTA",
         "MELILLA"
-      ]
+      ],
+      "verificationStatus": "ejemplo_sintetico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "priceBasis": "iva_21_incluido"
+    },
+    {
+      "id": "gas-tur-rl1-referencia",
+      "vertical": "gas",
+      "provider": "TUR Regulada (Referencia)",
+      "name": "Tarifa de Último Recurso (RL.1)",
+      "accessToll": "RL.1",
+      "fixedEurMonth": 4.38,
+      "energyEurKwh": 0.059,
+      "permanenceMonths": 0,
+      "isReferenceNoCommission": true,
+      "estimatedChannelCommissionEur": 0,
+      "clawbackMonths": 0,
+      "notes": "Referencia regulada oficial BOE para consumos <= 5.000 kWh/año (agua caliente/cocina).",
+      "score": 9.6,
+      "updatedAt": "2027-01-01",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.boe.es/",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.1 <= 5.000 kWh/año en red canalizada."
+    },
+    {
+      "id": "gas-tur-rl3-referencia",
+      "vertical": "gas",
+      "provider": "TUR Regulada (Referencia)",
+      "name": "Tarifa de Último Recurso (RL.3)",
+      "accessToll": "RL.3",
+      "fixedEurMonth": 13.85,
+      "energyEurKwh": 0.054,
+      "permanenceMonths": 0,
+      "isReferenceNoCommission": true,
+      "estimatedChannelCommissionEur": 0,
+      "clawbackMonths": 0,
+      "notes": "Referencia regulada oficial BOE para consumos 15.000–50.000 kWh/año.",
+      "score": 9.5,
+      "updatedAt": "2027-01-01",
+      "verificationStatus": "verificado_publico",
+      "verifiedAt": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "sourceUrl": "https://www.boe.es/",
+      "priceBasis": "sin_impuestos",
+      "regionsAvailable": [
+        "PENINSULA",
+        "BALEARES"
+      ],
+      "eligibilityNote": "Peaje RL.3 15.000–50.000 kWh/año en red canalizada."
     }
   ],
   "enterpriseTelecom": [
@@ -827,7 +1084,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-conn-o2-1gb",
@@ -897,7 +1155,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-pbx-zadarma-estandar",
@@ -976,7 +1235,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-pbx-zadarma-microempresa",
@@ -1055,7 +1315,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-pbx-zadarma-empresa",
@@ -1134,7 +1395,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-pbx-ringover-smart",
@@ -1205,7 +1467,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-pbx-ringover-business-airo",
@@ -1285,7 +1548,8 @@
       "isReferenceNoCommission": true,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 0,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-quote-multisede-pro",
@@ -1356,7 +1620,8 @@
       "isReferenceNoCommission": false,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 12,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-quote-ucaas-teams",
@@ -1426,7 +1691,8 @@
       "isReferenceNoCommission": false,
       "estimatedChannelCommissionEur": 0,
       "clawbackMonths": 12,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     },
     {
       "id": "b2b-synth-partner-pyme",
@@ -1497,212 +1763,8 @@
       "isReferenceNoCommission": false,
       "estimatedChannelCommissionEur": 220,
       "clawbackMonths": 9,
-      "updatedAt": "2027-01-01"
+      "updatedAt": "2027-01-01",
+      "validUntil": "2027-06-30"
     }
-  ],
-  "expedientes": [
-    {
-      "id": "EXP-2026-014",
-      "createdAt": "2026-11-18T10:20:00.000Z",
-      "clientName": "Restaurante La Plaza SL",
-      "clientType": "empresa",
-      "contactPhone": "612 345 678",
-      "contactEmail": "admin@laplazasl.es",
-      "postalCode": "28004",
-      "supplyType": "luz_30td",
-      "cupsOrLine": "ES0022000098765432XY",
-      "currentProvider": "Endesa (tarifa caducada)",
-      "targetProvider": "Factor Energía",
-      "targetTariffName": "Negocios Indexada + Gestión Reactiva",
-      "estimatedAnnualSavingEur": 2840,
-      "status": "activo",
-      "grossCommissionEur": 820,
-      "partnerSplitPercent": 70,
-      "myNetCommissionEur": 574,
-      "clawbackMonths": 12,
-      "activationDate": "2026-11-26",
-      "clawbackEndDate": "2027-11-26",
-      "renewalAlertDate": "2027-10-15",
-      "rgpdAuditConsent": true,
-      "rgpdGuardianConsent": true,
-      "rgpdCommsConsent": true,
-      "sourceChannel": "b2b_portal",
-      "notes": "Incluye pre-contabilización mensual gratuita de 2 locales."
-    },
-    {
-      "id": "EXP-2026-015",
-      "createdAt": "2026-12-03T16:40:00.000Z",
-      "clientName": "María José Navarro",
-      "clientType": "hogar",
-      "contactPhone": "644 987 123",
-      "contactEmail": "mjnavarro@ejemplo.es",
-      "postalCode": "46002",
-      "supplyType": "luz_20td",
-      "cupsOrLine": "ES0021000045678901ZZ",
-      "currentProvider": "Iberdrola (con seguro oculto)",
-      "targetProvider": "Imagina Energía",
-      "targetTariffName": "Plan Sin Horas 24h",
-      "estimatedAnnualSavingEur": 318,
-      "status": "liquidado",
-      "grossCommissionEur": 75,
-      "partnerSplitPercent": 70,
-      "myNetCommissionEur": 52.5,
-      "clawbackMonths": 6,
-      "activationDate": "2026-12-08",
-      "clawbackEndDate": "2027-06-08",
-      "renewalAlertDate": "2027-10-25",
-      "rgpdAuditConsent": true,
-      "rgpdGuardianConsent": true,
-      "rgpdCommsConsent": false,
-      "sourceChannel": "web_auditor",
-      "notes": "Se canceló servicio vampiro de 9,90 €/mes."
-    },
-    {
-      "id": "EXP-2026-016",
-      "createdAt": "2026-12-21T09:15:00.000Z",
-      "clientName": "Clínica Dental Norte",
-      "clientType": "empresa",
-      "contactPhone": "677 112 233",
-      "postalCode": "08008",
-      "supplyType": "teleco",
-      "cupsOrLine": "930001122 · 3 líneas",
-      "currentProvider": "Vodafone Empresas",
-      "targetProvider": "Operador Pyme (Demo Sintética)",
-      "targetTariffName": "Ejemplo Fibra 1 Gbps + 3 Líneas + Centralita",
-      "estimatedAnnualSavingEur": 492,
-      "status": "tramitacion",
-      "grossCommissionEur": 240,
-      "partnerSplitPercent": 70,
-      "myNetCommissionEur": 168,
-      "clawbackMonths": 9,
-      "rgpdAuditConsent": true,
-      "rgpdGuardianConsent": true,
-      "rgpdCommsConsent": true,
-      "sourceChannel": "whatsapp",
-      "notes": "Portabilidad programada sin corte en horario comercial."
-    }
-  ],
-  "b2bInvoices": [
-    {
-      "id": "B2B-101",
-      "createdAt": "2026-12-02T11:00:00.000Z",
-      "period": "2026-11",
-      "siteName": "Restaurante Centro (Madrid)",
-      "supplyType": "luz",
-      "pgcAccount": "628.0",
-      "pgcLabel": "Suministro eléctrico",
-      "provider": "Factor Energía",
-      "cupsOrRef": "ES0022000098765432XY",
-      "postalCode": "28004",
-      "taxName": "IVA",
-      "taxRatePercent": 21,
-      "baseImponible": 708.4,
-      "ieeOrSpecialTax": 36.22,
-      "taxAmount": 156.37,
-      "totalEur": 900.99,
-      "consumptionSummary": "3.550 kWh · 28 kW (3.0TD)",
-      "status": "optimizada"
-    },
-    {
-      "id": "B2B-102",
-      "createdAt": "2026-12-05T11:00:00.000Z",
-      "period": "2026-11",
-      "siteName": "Restaurante Centro (Madrid)",
-      "supplyType": "gas",
-      "pgcAccount": "628.1",
-      "pgcLabel": "Gas natural / calefacción",
-      "provider": "Repsol Gas",
-      "cupsOrRef": "ES0217000033445566GH",
-      "postalCode": "28004",
-      "taxName": "IVA",
-      "taxRatePercent": 21,
-      "baseImponible": 245.1,
-      "ieeOrSpecialTax": 9.8,
-      "taxAmount": 53.53,
-      "totalEur": 308.43,
-      "consumptionSummary": "3.680 kWh · RL.3",
-      "status": "verificada"
-    },
-    {
-      "id": "B2B-103",
-      "createdAt": "2026-12-07T09:30:00.000Z",
-      "period": "2026-11",
-      "siteName": "Oficina Las Palmas",
-      "supplyType": "teleco",
-      "pgcAccount": "629.4",
-      "pgcLabel": "Telecomunicaciones e Internet",
-      "provider": "Operador Pyme (Demo Sintética)",
-      "cupsOrRef": "928112233 · 3 líneas",
-      "postalCode": "35001",
-      "taxName": "IGIC",
-      "taxRatePercent": 7,
-      "baseImponible": 49,
-      "ieeOrSpecialTax": 0,
-      "taxAmount": 3.43,
-      "totalEur": 52.43,
-      "consumptionSummary": "Fibra 1 Gbps + Centralita",
-      "status": "optimizada"
-    },
-    {
-      "id": "B2B-104",
-      "createdAt": "2026-12-10T14:20:00.000Z",
-      "period": "2026-11",
-      "siteName": "Almacén Valencia",
-      "supplyType": "luz",
-      "pgcAccount": "628.0",
-      "pgcLabel": "Suministro eléctrico",
-      "provider": "Endesa Empresas",
-      "cupsOrRef": "ES0021000088112233KL",
-      "postalCode": "46002",
-      "taxName": "IVA",
-      "taxRatePercent": 21,
-      "baseImponible": 398.5,
-      "ieeOrSpecialTax": 20.37,
-      "taxAmount": 87.96,
-      "totalEur": 506.83,
-      "consumptionSummary": "1.640 kWh · Reactiva detectada",
-      "status": "alerta_sobrecoste"
-    }
-  ],
-  "collaborators": [
-    {
-      "id": "COL-001",
-      "code": "FINCAS-MAYOR",
-      "name": "Administración de Fincas Mayor SL",
-      "category": "fincas",
-      "commissionSharePercent": 25,
-      "contactPhone": "910 222 333",
-      "leadsCount": 1,
-      "createdAt": "2026-11-10T09:00:00.000Z"
-    },
-    {
-      "id": "COL-002",
-      "code": "GESTORIA-NORTE",
-      "name": "Asesoría Fiscal Norte",
-      "category": "gestoria",
-      "commissionSharePercent": 20,
-      "contactPhone": "934 555 666",
-      "leadsCount": 1,
-      "createdAt": "2026-11-22T12:00:00.000Z"
-    },
-    {
-      "id": "COL-003",
-      "code": "AMIGO-10",
-      "name": "Canal Referidos Hogar",
-      "category": "particular",
-      "commissionSharePercent": 15,
-      "contactPhone": "600 000 000",
-      "leadsCount": 0,
-      "createdAt": "2026-12-01T10:00:00.000Z"
-    }
-  ],
-  "partnerSettings": {
-    "partnerName": "Cliente Partner Backoffice (Energía + Telefonía)",
-    "partnerSplitPercent": 70,
-    "clawbackReservePercent": 12,
-    "honestyThresholdEurYear": 50,
-    "whatsappNumber": "34600000000",
-    "defaultAdvisorName": "Equipo FacturaEscudo",
-    "notes": "Acuerdo base 70% captador digital / 30% backoffice tramitación y códigos maestros."
-  }
+  ]
 }

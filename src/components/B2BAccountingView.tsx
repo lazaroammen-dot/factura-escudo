@@ -7,17 +7,24 @@ import {
   FileSpreadsheet,
   FileUp,
   Plus,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { BRAND_CONFIG } from '../config/brand';
 import { api } from '../lib/api';
+import { buildSafeCsv } from '../lib/csvSafe';
 import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
-import { B2BInvoiceRecord, Expediente } from '../types/domain';
+import { AuthSessionResponse, B2BInvoiceRecord, Expediente } from '../types/domain';
+import { PrivateAccessGate } from './PrivateAccessGate';
 
 interface B2BAccountingViewProps {
   invoices: B2BInvoiceRecord[];
   partnerSplitPercent?: number;
   activeRefCode?: string | null;
+  session: AuthSessionResponse | null;
+  onAuthenticated: (nextSession: AuthSessionResponse) => void;
   onAdded: (inv: B2BInvoiceRecord) => void;
+  onUpdated: (inv: B2BInvoiceRecord) => void;
   onDeleted: (id: string) => void;
   onExpedienteCreated?: (exp: Expediente) => void;
   onNotify: (msg: string) => void;
@@ -26,6 +33,7 @@ interface B2BAccountingViewProps {
 interface JournalRow {
   entryNo: number;
   period: string;
+  invoiceNumber: string;
   pgcAccount: string;
   concept: string;
   provider: string;
@@ -37,11 +45,12 @@ interface JournalRow {
 
 export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
   invoices,
-  partnerSplitPercent = 70,
   activeRefCode,
+  session,
+  onAuthenticated,
   onAdded,
+  onUpdated,
   onDeleted,
-  onExpedienteCreated,
   onNotify,
 }) => {
   const batchFileRef = useRef<HTMLInputElement>(null);
@@ -51,19 +60,37 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchSiteName, setBatchSiteName] = useState('Sede Lote PDF');
 
+  // Formulario contable exacto (borrador con verificación humana posterior)
   const [siteName, setSiteName] = useState('');
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [issuerNif, setIssuerNif] = useState('');
   const [supplyType, setSupplyType] = useState<'luz' | 'gas' | 'teleco'>('luz');
   const [provider, setProvider] = useState('');
   const [cupsOrRef, setCupsOrRef] = useState('');
   const [postalCode, setPostalCode] = useState('28004');
-  const [totalEur, setTotalEur] = useState('450.00');
+  const [baseImponibleStr, setBaseImponibleStr] = useState('353.83');
+  const [ieeStr, setIeeStr] = useState('18.09');
+  const [taxAmountStr, setTaxAmountStr] = useState('78.08');
+  const [totalEurStr, setTotalEurStr] = useState('450.00');
+  const [deductibleVatPercent, setDeductibleVatPercent] = useState(100);
+  const [isCreditNote, setIsCreditNote] = useState(false);
   const [consumptionSummary, setConsumptionSummary] = useState('');
 
-  // Optimización rápida de cartera B2B
+  // Solicitud de estudio multi-sede con consentimiento granular desmarcado
   const [companyContactName, setCompanyContactName] = useState('');
   const [companyPhone, setCompanyPhone] = useState('');
+  const [leadConsentAudit, setLeadConsentAudit] = useState(false);
+  const [leadConsentGuardian, setLeadConsentGuardian] = useState(false);
+  const [leadConsentComms, setLeadConsentComms] = useState(false);
   const [sendingLead, setSendingLead] = useState(false);
+
+  const isAuthenticated = Boolean(session?.authenticated && session.user);
+  const isStaff = Boolean(
+    session?.authenticated &&
+      session.user &&
+      (session.user.role === 'partner' || session.user.role === 'admin')
+  );
 
   const sites = useMemo(
     () => ['TODAS', ...Array.from(new Set(invoices.map((i) => i.siteName)))],
@@ -83,6 +110,7 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     return { base, iee, tax, total };
   }, [filtered]);
 
+  const draftCount = useMemo(() => filtered.filter((r) => r.status === 'borrador').length, [filtered]);
   const alertInvoices = useMemo(
     () => filtered.filter((r) => r.status === 'alerta_sobrecoste'),
     [filtered]
@@ -92,52 +120,64 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     const rows: JournalRow[] = [];
     filtered.forEach((r, idx) => {
       const entryNo = idx + 1;
-      const baseAndIee = Number((r.baseImponible + r.ieeOrSpecialTax).toFixed(2));
-      const taxAmt = Number(r.taxAmount.toFixed(2));
-      const balancedTotal = Number((baseAndIee + taxAmt).toFixed(2));
+      const dedPct = Math.max(0, Math.min(100, r.deductibleVatPercent ?? 100)) / 100;
+      const deductibleTax = Number((r.taxAmount * dedPct).toFixed(2));
+      const nonDeductibleTax = Number((r.taxAmount - deductibleTax).toFixed(2));
+      const expenseAmount = Number((r.baseImponible + r.ieeOrSpecialTax + nonDeductibleTax).toFixed(2));
+      const totalAmt = Number((expenseAmount + deductibleTax).toFixed(2));
+      const invNum = r.invoiceNumber || r.id;
+
+      // Abonos / rectificativas invierten Debe y Haber para mantener partida doble estricta
+      const isCredit = r.isCreditNote || totalAmt < 0;
+      const absExpense = Math.abs(expenseAmount);
+      const absDedTax = Math.abs(deductibleTax);
+      const absTotal = Math.abs(totalAmt);
 
       rows.push({
         entryNo,
         period: r.period,
+        invoiceNumber: invNum,
         pgcAccount: r.pgcAccount,
-        concept: `${r.pgcLabel}${r.ieeOrSpecialTax > 0 ? ' (incl. IEE)' : ''}`,
+        concept: `${isCredit ? '[ABONO] ' : ''}${r.pgcLabel}${r.ieeOrSpecialTax !== 0 ? ' (incl. IEE)' : ''}${nonDeductibleTax !== 0 ? ' + cuota no deducible' : ''}`,
         provider: r.provider,
         siteName: r.siteName,
         cupsOrRef: r.cupsOrRef,
-        debe: baseAndIee,
-        haber: 0,
+        debe: isCredit ? 0 : absExpense,
+        haber: isCredit ? absExpense : 0,
       });
 
-      if (taxAmt > 0) {
+      if (absDedTax > 0) {
         rows.push({
           entryNo,
           period: r.period,
+          invoiceNumber: invNum,
           pgcAccount: '472.0',
-          concept: `H.P. ${r.taxName} soportado (${r.taxRatePercent}%)`,
+          concept: `H.P. ${r.taxName} soportado deducible (${r.taxRatePercent}% · prorrata ${Math.round(dedPct * 100)}%)`,
           provider: r.provider,
           siteName: r.siteName,
           cupsOrRef: r.cupsOrRef,
-          debe: taxAmt,
-          haber: 0,
+          debe: isCredit ? 0 : absDedTax,
+          haber: isCredit ? absDedTax : 0,
         });
       }
 
       rows.push({
         entryNo,
         period: r.period,
+        invoiceNumber: invNum,
         pgcAccount: '410.0',
-        concept: `Acreedores por suministros · ${r.provider}`,
+        concept: `Acreedores suministros · ${r.provider}${r.issuerNif ? ` (${r.issuerNif})` : ''}`,
         provider: r.provider,
         siteName: r.siteName,
         cupsOrRef: r.cupsOrRef,
-        debe: 0,
-        haber: balancedTotal,
+        debe: isCredit ? absTotal : 0,
+        haber: isCredit ? 0 : absTotal,
       });
     });
 
     const sumDebe = Number(rows.reduce((s, r) => s + r.debe, 0).toFixed(2));
     const sumHaber = Number(rows.reduce((s, r) => s + r.haber, 0).toFixed(2));
-    return { rows, sumDebe, sumHaber, balanced: Math.abs(sumDebe - sumHaber) < 0.01 };
+    return { rows, sumDebe, sumHaber, balanced: Math.abs(sumDebe - sumHaber) < 0.02 };
   }, [filtered]);
 
   const bySite = useMemo(() => {
@@ -145,11 +185,46 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     for (const inv of invoices) {
       map.set(inv.siteName, (map.get(inv.siteName) || 0) + inv.totalEur);
     }
-    const maxVal = Math.max(1, ...Array.from(map.values()));
+    const maxVal = Math.max(1, ...Array.from(map.values()).map((v) => Math.abs(v)));
     return Array.from(map.entries())
-      .map(([name, sum]) => ({ name, sum, pct: Math.round((sum / maxVal) * 100) }))
+      .map(([name, sum]) => ({ name, sum, pct: Math.round((Math.abs(sum) / maxVal) * 100) }))
       .sort((a, b) => b.sum - a.sum);
   }, [invoices]);
+
+  // Puerta de acceso fail-closed: datos contables B2B solo con sesión verificada
+  if (!isAuthenticated) {
+    return (
+      <PrivateAccessGate
+        title="Portal Privado de Pre-Contabilización B2B (PGC)"
+        description="El libro contable de facturas por sede, NIF emisor, bases imponibles, deducibilidad y exportación ERP contiene información empresarial privada. Inicia sesión verificada para acceder."
+        requiredRoles={['client', 'partner', 'admin']}
+        session={session}
+        onAuthenticated={onAuthenticated}
+      />
+    );
+  }
+
+  const handleRecalculateFromTotal = () => {
+    const taxInfo = resolvePostalTaxInfo(postalCode);
+    const rate =
+      supplyType === 'teleco'
+        ? taxInfo.telecomTaxRate
+        : supplyType === 'gas'
+          ? taxInfo.gasTaxRate
+          : taxInfo.businessElectricityTaxRate;
+    const totalNum = Number.parseFloat(totalEurStr.replace(',', '.'));
+    if (!Number.isFinite(totalNum)) return;
+    const signedTotal = isCreditNote ? -Math.abs(totalNum) : Math.abs(totalNum);
+    const baseAndIee = signedTotal / (1 + rate);
+    const iee = supplyType === 'luz' ? baseAndIee * (taxInfo.ieeRate / (1 + taxInfo.ieeRate)) : 0;
+    const base = Number((baseAndIee - iee).toFixed(2));
+    const ieeFixed = Number(iee.toFixed(2));
+    const taxFixed = Number((signedTotal - base - ieeFixed).toFixed(2));
+    setBaseImponibleStr(base.toFixed(2));
+    setIeeStr(ieeFixed.toFixed(2));
+    setTaxAmountStr(taxFixed.toFixed(2));
+    setTotalEurStr(signedTotal.toFixed(2));
+  };
 
   const handleBatchUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -158,11 +233,15 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
 
     setBatchBusy(true);
     let processed = 0;
-    let alertsFound = 0;
+    let skipped = 0;
     try {
       for (const file of files) {
         const parsed = await api.parsePdfInvoice(file);
         const inp = parsed.input;
+        if (parsed.isScannedPdf || !Number.isFinite(inp.currentTotalEurPeriod) || inp.currentTotalEurPeriod === 0) {
+          skipped += 1;
+          continue;
+        }
         const taxInfo = resolvePostalTaxInfo(inp.postalCode);
         const isGas = inp.supplyType === 'gas';
         const isTel = inp.supplyType === 'teleco';
@@ -172,16 +251,18 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             ? taxInfo.gasTaxRate
             : taxInfo.businessElectricityTaxRate;
 
-        const total = Math.max(1, Number(inp.currentTotalEurPeriod || 0));
+        const total = Number(inp.currentTotalEurPeriod);
         const baseAndIee = total / (1 + rate);
-        const iee = !isGas && !isTel ? baseAndIee * (taxInfo.ieeRate / (1 + taxInfo.ieeRate)) : 0;
-        const base = baseAndIee - iee;
-        const taxAmount = total - baseAndIee;
-        const hasAlert = (inp.vampireMonthlyEur || 0) > 0 || (inp.reactivePenaltyEur || 0) > 0;
-        if (hasAlert) alertsFound += 1;
+        const iee = !isGas && !isTel ? Number((baseAndIee * (taxInfo.ieeRate / (1 + taxInfo.ieeRate))).toFixed(2)) : 0;
+        const base = Number((baseAndIee - iee).toFixed(2));
+        const taxAmount = Number((total - base - iee).toFixed(2));
+        const invDate = inp.invoiceDate;
 
+        // Importar SIEMPRE como BORRADOR hasta cotejo humano con el PDF original
         const created = await api.createB2BInvoice({
-          period: new Date().toISOString().slice(0, 7),
+          period: invDate ? invDate.slice(0, 7) : new Date().toISOString().slice(0, 7),
+          invoiceNumber: inp.invoiceNumber,
+          invoiceDate: invDate,
           siteName: batchSiteName.trim() || file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Sede Lote PDF',
           supplyType: isGas ? 'gas' : isTel ? 'teleco' : 'luz',
           pgcAccount: isGas ? '628.1' : isTel ? '629.4' : '628.0',
@@ -190,30 +271,28 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             : isTel
               ? 'Telecomunicaciones e Internet'
               : 'Suministro eléctrico',
-          provider: inp.provider || 'Detectado en PDF',
+          provider: inp.provider || 'Pendiente de confirmar',
           cupsOrRef: inp.cups || file.name.slice(0, 32),
           postalCode: taxInfo.postalCode,
           taxName: taxInfo.taxName,
           taxRatePercent: Math.round(rate * 100),
-          baseImponible: Number(base.toFixed(2)),
-          ieeOrSpecialTax: Number(iee.toFixed(2)),
-          taxAmount: Number(taxAmount.toFixed(2)),
+          deductibleVatPercent: 100,
+          isCreditNote: Boolean(inp.isCreditNote) || total < 0,
+          baseImponible: base,
+          ieeOrSpecialTax: iee,
+          taxAmount,
           totalEur: Number(total.toFixed(2)),
-          consumptionSummary: isTel
-            ? `${inp.currentFiberMbps || 600} Mb · ${inp.currentMobileLines || 1} línea(s)`
-            : isGas
-              ? `${inp.gasKwhPeriod || 600} kWh · ${inp.gasToll || 'RL.2'}`
-              : `${(inp.kwhP1 || 0) + (inp.kwhP2 || 0) + (inp.kwhP3 || 0)} kWh · ${inp.powerP1Kw || 15} kW`,
-          status: hasAlert ? 'alerta_sobrecoste' : 'verificada',
+          consumptionSummary: 'Borrador importado desde PDF — verificar base e impuestos exactos',
+          status: 'borrador',
         });
         onAdded(created);
         processed += 1;
       }
       onNotify(
-        `Lote completado: ${processed} factura(s) pre-contabilizadas${alertsFound > 0 ? ` (${alertsFound} con alerta de sobrecoste)` : ''}.`
+        `Importación finalizada: ${processed} borrador(es) creados para revisión humana${skipped > 0 ? ` · ${skipped} PDF(s) omitidos por falta de importe/texto legible` : ''}.`
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error procesando el lote de facturas');
+      onNotify(err instanceof Error ? err.message : 'Error procesando lote PDF');
     } finally {
       setBatchBusy(false);
     }
@@ -229,15 +308,22 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
           ? taxInfo.gasTaxRate
           : taxInfo.businessElectricityTaxRate;
 
-    const totalNum = Math.max(1, Number.parseFloat(totalEur.replace(',', '.')) || 0);
-    const baseAndIee = totalNum / (1 + rate);
-    const iee = supplyType === 'luz' ? baseAndIee * (taxInfo.ieeRate / (1 + taxInfo.ieeRate)) : 0;
-    const base = baseAndIee - iee;
-    const taxAmount = totalNum - baseAndIee;
+    const base = Number.parseFloat(baseImponibleStr.replace(',', '.'));
+    const iee = Number.parseFloat(ieeStr.replace(',', '.')) || 0;
+    const taxAmount = Number.parseFloat(taxAmountStr.replace(',', '.'));
+    const totalNum = Number.parseFloat(totalEurStr.replace(',', '.'));
+
+    if (![base, iee, taxAmount, totalNum].every(Number.isFinite)) {
+      onNotify('Revisa los importes contables (base, IEE, cuota e importe total).');
+      return;
+    }
 
     try {
       const created = await api.createB2BInvoice({
-        period,
+        period: invoiceDate.slice(0, 7),
+        invoiceNumber: invoiceNumber.trim() || undefined,
+        invoiceDate,
+        issuerNif: issuerNif.trim().toUpperCase() || undefined,
         siteName: siteName.trim() || 'Sede Principal',
         supplyType,
         pgcAccount: supplyType === 'gas' ? '628.1' : supplyType === 'teleco' ? '629.4' : '628.0',
@@ -248,21 +334,25 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
               ? 'Telecomunicaciones e Internet'
               : 'Suministro eléctrico',
         provider: provider.trim() || 'Proveedor',
-        cupsOrRef: cupsOrRef.trim() || 'ES00...',
+        cupsOrRef: cupsOrRef.trim() || 'Pendiente',
         postalCode: taxInfo.postalCode,
         taxName: taxInfo.taxName,
         taxRatePercent: Math.round(rate * 100),
+        deductibleVatPercent,
+        isCreditNote: isCreditNote || totalNum < 0,
         baseImponible: Number(base.toFixed(2)),
         ieeOrSpecialTax: Number(iee.toFixed(2)),
         taxAmount: Number(taxAmount.toFixed(2)),
         totalEur: Number(totalNum.toFixed(2)),
-        consumptionSummary: consumptionSummary.trim() || 'Resumen pendiente',
-        status: 'verificada',
+        consumptionSummary: consumptionSummary.trim() || 'Pendiente de revisión',
+        status: 'borrador',
       });
       onAdded(created);
-      onNotify('Factura clasificada y contabilizada.');
+      onNotify('Factura guardada como BORRADOR pendiente de verificación contable.');
       setShowForm(false);
       setSiteName('');
+      setInvoiceNumber('');
+      setIssuerNif('');
       setProvider('');
       setCupsOrRef('');
       setConsumptionSummary('');
@@ -271,41 +361,60 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     }
   };
 
+  const handleVerifyInvoice = async (id: string) => {
+    try {
+      const updated = await api.updateB2BInvoice(id, { status: 'verificada' });
+      onUpdated(updated);
+      onNotify(`Asiento ${id} marcado como VERIFICADO tras revisión humana.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error verificando asiento');
+    }
+  };
+
   const handleExportCsv = () => {
     const headers = [
       'Periodo',
-      'Sede / Centro de Coste',
-      'Cuenta PGC',
+      'Fecha_Factura',
+      'Num_Factura',
+      'NIF_Emisor',
+      'Sede',
+      'Cuenta_PGC',
       'Concepto',
       'Proveedor',
-      'CUPS / Referencia',
+      'CUPS_Ref',
       'CP',
       'Impuesto',
-      'Tipo %',
-      'Base Imponible EUR',
-      'IEE / Especial EUR',
-      'Cuota Impuesto EUR',
-      'Total EUR',
+      'Tipo_Pct',
+      'Deducible_Pct',
+      'Abono',
+      'Base_Imponible_EUR',
+      'IEE_Especial_EUR',
+      'Cuota_Impuesto_EUR',
+      'Total_EUR',
       'Estado',
     ];
     const rows = filtered.map((r) => [
       r.period,
-      `"${r.siteName.replace(/"/g, '""')}"`,
+      r.invoiceDate || '',
+      r.invoiceNumber || '',
+      r.issuerNif || '',
+      r.siteName,
       r.pgcAccount,
-      `"${r.pgcLabel}"`,
-      `"${r.provider.replace(/"/g, '""')}"`,
+      r.pgcLabel,
+      r.provider,
       r.cupsOrRef,
       r.postalCode,
       r.taxName,
       r.taxRatePercent,
+      r.deductibleVatPercent ?? 100,
+      r.isCreditNote ? 'SI' : 'NO',
       r.baseImponible.toFixed(2).replace('.', ','),
       r.ieeOrSpecialTax.toFixed(2).replace('.', ','),
       r.taxAmount.toFixed(2).replace('.', ','),
       r.totalEur.toFixed(2).replace('.', ','),
       r.status,
     ]);
-    // BOM UTF-8 y punto y coma para apertura directa perfecta en Excel España / ERPs
-    const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    const csv = buildSafeCsv(headers, rows, ';');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -313,13 +422,14 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     a.download = `precontabilizacion_suministros_${siteFilter === 'TODAS' ? 'todas_sedes' : siteFilter.replace(/\s+/g, '_')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('Archivo CSV contable (formato Excel España / PGC) descargado.');
+    onNotify('Archivo CSV contable (escapado contra inyección de fórmulas) descargado.');
   };
 
   const handleExportJournalCsv = () => {
     const headers = [
       'Asiento',
       'Periodo',
+      'Num_Factura',
       'Cuenta_PGC',
       'Concepto_Contable',
       'Proveedor',
@@ -331,23 +441,24 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     const rows = journalEntries.rows.map((r) => [
       r.entryNo,
       r.period,
+      r.invoiceNumber,
       r.pgcAccount,
-      `"${r.concept.replace(/"/g, '""')}"`,
-      `"${r.provider.replace(/"/g, '""')}"`,
-      `"${r.siteName.replace(/"/g, '""')}"`,
+      r.concept,
+      r.provider,
+      r.siteName,
       r.cupsOrRef,
       r.debe.toFixed(2).replace('.', ','),
       r.haber.toFixed(2).replace('.', ','),
     ]);
-    const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    const csv = buildSafeCsv(headers, rows, ';');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `libro_diario_pgc_suministros_${siteFilter === 'TODAS' ? 'todas_sedes' : siteFilter.replace(/\s+/g, '_')}.csv`;
+    a.download = `libro_diario_pgc_${siteFilter === 'TODAS' ? 'todas_sedes' : siteFilter.replace(/\s+/g, '_')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('Libro Diario ERP (A3/Contasol/Sage · Partida Doble PGC) descargado.');
+    onNotify('Libro Diario PGC (CSV seguro anti-fórmulas) descargado.');
   };
 
   const handleCreatePortfolioLead = async (e: React.FormEvent) => {
@@ -356,37 +467,46 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
       onNotify('Introduce nombre de empresa/contacto y teléfono.');
       return;
     }
+    if (!leadConsentAudit) {
+      onNotify('Marca tu consentimiento RGPD expreso antes de enviar la solicitud.');
+      return;
+    }
     const targetList = alertInvoices.length > 0 ? alertInvoices : filtered;
     if (targetList.length === 0) return;
     const primary = targetList[0];
     setSendingLead(true);
     try {
-      const created = await api.createExpediente({
-        clientName: companyContactName.trim(),
-        clientType: 'empresa',
-        contactPhone: companyPhone.trim(),
-        postalCode: primary.postalCode || '28004',
-        supplyType: primary.supplyType === 'gas' ? 'gas' : primary.supplyType === 'teleco' ? 'teleco' : 'luz_30td',
-        cupsOrLine: `${targetList.length} suministro(s) · ${primary.cupsOrRef}`,
-        currentProvider: primary.provider,
-        targetProvider: 'Estudio multi-sede 3.0TD',
-        targetTariffName: `Optimización cartera (${alertInvoices.length} alerta/s)`,
-        estimatedAnnualSavingEur: Math.round(targetList.reduce((s, r) => s + r.totalEur, 0) * 12 * 0.16),
-        status: 'lead',
-        grossCommissionEur: Math.min(2400, 450 * Math.max(1, targetList.length)),
-        partnerSplitPercent,
-        clawbackMonths: 12,
-        rgpdAuditConsent: true,
-        rgpdGuardianConsent: true,
-        rgpdCommsConsent: false,
-        sourceChannel: 'b2b_portal',
-        collaboratorCode: activeRefCode || undefined,
-        notes: `Derivado desde Pre-Contabilización B2B (${targetList.map((r) => r.siteName).slice(0, 3).join(', ')}).`,
-      });
-      onExpedienteCreated?.(created);
-      onNotify(`Solicitud multi-sede ${created.id} registrada en el Panel Partner.`);
+      const idemKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const receipt = await api.createPublicLead(
+        {
+          clientName: companyContactName.trim(),
+          clientType: 'empresa',
+          contactPhone: companyPhone.trim(),
+          postalCode: primary.postalCode || '28004',
+          supplyType: primary.supplyType === 'gas' ? 'gas' : primary.supplyType === 'teleco' ? 'teleco' : 'luz_30td',
+          cupsOrLine: `${targetList.length} suministro(s) · ${primary.cupsOrRef}`,
+          currentProvider: primary.provider,
+          targetProvider: 'Estudio multi-sede',
+          targetTariffName: `Revisión cartera (${targetList.length} registro/s)`,
+          rgpdAuditConsent: leadConsentAudit,
+          rgpdGuardianConsent: leadConsentGuardian,
+          rgpdCommsConsent: leadConsentComms,
+          consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+          sourceChannel: 'b2b_portal',
+          collaboratorCode: activeRefCode || undefined,
+          notes: `Solicitud desde Pre-Contabilización B2B (${targetList.map((r) => r.siteName).slice(0, 3).join(', ')}).`,
+        },
+        idemKey
+      );
+      onNotify(`Solicitud multi-sede registrada (${receipt.leadId}).`);
       setCompanyContactName('');
       setCompanyPhone('');
+      setLeadConsentAudit(false);
+      setLeadConsentGuardian(false);
+      setLeadConsentComms(false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error registrando solicitud B2B');
     } finally {
@@ -408,12 +528,11 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
     <div className="container section">
       <div className="section-header">
         <div>
-          <span className="section-eyebrow">Ventaja exclusiva B2B · Pymes, HORECA y Fincas</span>
+          <span className="section-eyebrow">Área Privada B2B · Pre-Contabilización PGC con Revisión Humana</span>
           <h1>Suministros Pre-Contabilizados</h1>
           <p className="section-lead">
-            Agrupamos tus facturas de luz, gas y telefonía por sede, desglosamos base imponible, IEE e IVA/IGIC/IPSI y
-            generamos asientos de partida doble PGC (<span className="mono">628 / 629 · 472 · 410</span>).{' '}
-            <strong>Gratis para empresas que intermedien sus contratos con nosotros.</strong>
+            Todas las facturas importadas entran como <strong>borrador</strong> con control de duplicados por hash,
+            cuadre aritmético exacto, abonos rectificativos y prorrata de deducibilidad antes de pasar a verificadas.
           </p>
         </div>
         <div className="row-wrap">
@@ -421,7 +540,7 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             ref={batchFileRef}
             id="b2b-batch-file-input"
             type="file"
-            accept=".pdf,image/*"
+            accept=".pdf"
             multiple
             hidden
             onChange={(e) => void handleBatchUpload(e)}
@@ -432,10 +551,10 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             className="btn btn-primary"
             disabled={batchBusy}
             onClick={() => batchFileRef.current?.click()}
-            title="Sube varias facturas PDF a la vez para clasificarlas automáticamente"
+            title="Solo PDFs digitales; el servidor extrae texto en memoria sin guardar el archivo y crea borradores para revisión"
           >
             <FileUp size={16} />
-            {batchBusy ? 'Procesando lote...' : 'Subir lote PDFs'}
+            {batchBusy ? 'Procesando PDFs...' : 'Importar borradores PDF'}
           </button>
           <button
             id="b2b-add-toggle"
@@ -446,31 +565,21 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             <Plus size={16} />
             Añadir manual
           </button>
-          <button
-            id="b2b-export-csv"
-            type="button"
-            className="btn btn-emerald"
-            onClick={handleExportCsv}
-          >
+          <button id="b2b-export-csv" type="button" className="btn btn-emerald" onClick={handleExportCsv}>
             <Download size={16} />
-            CSV Excel PGC
+            CSV PGC seguro
           </button>
-          <button
-            id="b2b-export-journal-csv"
-            type="button"
-            className="btn btn-ghost"
-            onClick={handleExportJournalCsv}
-          >
+          <button id="b2b-export-journal-csv" type="button" className="btn btn-ghost" onClick={handleExportJournalCsv}>
             <FileSpreadsheet size={16} />
             Exportar Diario ERP
           </button>
         </div>
       </div>
 
-      {/* Nombre de sede por defecto para subida en lote */}
-      <div className="card-stone row-between" style={{ padding: '12px 16px', marginBottom: 18 }}>
+      <div className="card-stone row-between" style={{ padding: '12px 16px', marginBottom: 18, gap: 12, flexWrap: 'wrap' }}>
         <span className="text-secondary" style={{ fontSize: '0.84rem' }}>
-          Etiqueta de sede para las facturas que subas en lote PDF (opcional):
+          Aviso previo: los PDFs subidos se analizan en memoria en el servidor sin guardarse en disco y se registran como{' '}
+          <strong>borrador</strong> pendiente de cotejo con la factura original.
         </span>
         <input
           id="b2b-batch-site-name"
@@ -478,7 +587,7 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
           style={{ maxWidth: 260, padding: '7px 10px' }}
           value={batchSiteName}
           onChange={(e) => setBatchSiteName(e.target.value)}
-          placeholder="Ej. Local Centro Madrid"
+          placeholder="Etiqueta de sede para lote PDF"
         />
       </div>
 
@@ -487,36 +596,49 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
         <div className="card">
           <div className="kpi-label">Base imponible acumulada</div>
           <div className="kpi-value">{totals.base.toFixed(2)} €</div>
-          <div className="kpi-sub">{filtered.length} factura(s) clasificadas</div>
+          <div className="kpi-sub">{filtered.length} factura(s) · {draftCount} borrador(es)</div>
         </div>
         <div className="card">
           <div className="kpi-label">IEE / Impuestos especiales</div>
           <div className="kpi-value">{totals.iee.toFixed(2)} €</div>
-          <div className="kpi-sub">Desglose automático luz/gas</div>
+          <div className="kpi-sub">Desglose validado en servidor</div>
         </div>
         <div className="card">
           <div className="kpi-label">Cuota IVA / IGIC / IPSI</div>
           <div className="kpi-value">{totals.tax.toFixed(2)} €</div>
-          <div className="kpi-sub">Detectado por código postal</div>
+          <div className="kpi-sub">Con soporte de prorrata y abonos</div>
         </div>
         <div className="card">
           <div className="kpi-label">Total facturado</div>
           <div className="kpi-value text-emerald">{totals.total.toFixed(2)} €</div>
-          <div className="kpi-sub">Listo para ERP o gestoría</div>
+          <div className="kpi-sub">Exportación CSV neutralizada</div>
         </div>
       </div>
 
       {showForm && (
         <form className="card stack-md" style={{ marginBottom: 22 }} onSubmit={handleAdd}>
-          <h3>Registrar y clasificar nueva factura de sede</h3>
+          <div className="row-between">
+            <h3>Registrar factura / abono (entra como borrador)</h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleRecalculateFromTotal}>
+              Calcular desglose desde Total
+            </button>
+          </div>
           <div className="field-grid">
             <div className="field">
-              <label htmlFor="b2b-site">Sede / local / comunidad *</label>
-              <input id="b2b-site" className="input" required value={siteName} onChange={(e) => setSiteName(e.target.value)} placeholder="Ej. Cafetería Sol" />
+              <label htmlFor="b2b-site">Sede / centro de coste *</label>
+              <input id="b2b-site" className="input" required value={siteName} onChange={(e) => setSiteName(e.target.value)} placeholder="Ej. Local Centro" />
             </div>
             <div className="field">
-              <label htmlFor="b2b-period">Periodo contable</label>
-              <input id="b2b-period" type="month" className="input" value={period} onChange={(e) => setPeriod(e.target.value)} />
+              <label htmlFor="b2b-inv-num">Nº de factura *</label>
+              <input id="b2b-inv-num" className="input mono" required value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} placeholder="Ej. F2027-00142" />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-inv-date">Fecha de factura *</label>
+              <input id="b2b-inv-date" type="date" className="input" required value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-issuer-nif">NIF emisor</label>
+              <input id="b2b-issuer-nif" className="input mono" value={issuerNif} onChange={(e) => setIssuerNif(e.target.value.toUpperCase())} placeholder="Ej. A81948077" />
             </div>
             <div className="field">
               <label htmlFor="b2b-type">Tipo de suministro</label>
@@ -532,117 +654,158 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
             </div>
             <div className="field">
               <label htmlFor="b2b-provider">Proveedor *</label>
-              <input id="b2b-provider" className="input" required value={provider} onChange={(e) => setProvider(e.target.value)} placeholder="Ej. Factor Energía" />
+              <input id="b2b-provider" className="input" required value={provider} onChange={(e) => setProvider(e.target.value)} placeholder="Ej. Comercializadora" />
             </div>
             <div className="field">
               <label htmlFor="b2b-cups">CUPS / Línea</label>
               <input id="b2b-cups" className="input mono" value={cupsOrRef} onChange={(e) => setCupsOrRef(e.target.value)} placeholder="ES0022..." />
             </div>
             <div className="field">
-              <label htmlFor="b2b-total">Importe total (€) *</label>
-              <input id="b2b-total" className="input tabular" required value={totalEur} onChange={(e) => setTotalEur(e.target.value)} />
+              <label htmlFor="b2b-base">Base imponible (€) *</label>
+              <input id="b2b-base" className="input tabular" required value={baseImponibleStr} onChange={(e) => setBaseImponibleStr(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-iee">IEE / Imp. especial (€)</label>
+              <input id="b2b-iee" className="input tabular" value={ieeStr} onChange={(e) => setIeeStr(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-tax">Cuota IVA/IGIC/IPSI (€) *</label>
+              <input id="b2b-tax" className="input tabular" required value={taxAmountStr} onChange={(e) => setTaxAmountStr(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-total">Importe total factura (€) *</label>
+              <input id="b2b-total" className="input tabular" required value={totalEurStr} onChange={(e) => setTotalEurStr(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="b2b-deductible">Deducibilidad IVA/IGIC (%)</label>
+              <input
+                id="b2b-deductible"
+                type="number"
+                min={0}
+                max={100}
+                className="input tabular"
+                value={deductibleVatPercent}
+                onChange={(e) => setDeductibleVatPercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+              />
             </div>
             <div className="field">
               <label htmlFor="b2b-summary">Detalle consumo</label>
               <input id="b2b-summary" className="input" value={consumptionSummary} onChange={(e) => setConsumptionSummary(e.target.value)} placeholder="Ej. 2.100 kWh · 20 kW" />
             </div>
           </div>
+          <label className="checkbox-line">
+            <input type="checkbox" checked={isCreditNote} onChange={(e) => setIsCreditNote(e.target.checked)} />
+            <span>Factura rectificativa / abono (importes negativos)</span>
+          </label>
           <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancelar</button>
-            <button id="b2b-submit-btn" type="submit" className="btn btn-primary">Guardar asiento</button>
+            <button id="b2b-submit-btn" type="submit" className="btn btn-primary">Guardar borrador</button>
           </div>
         </form>
       )}
 
       {/* Desglose por sede */}
-      <div className="grid-2" style={{ marginBottom: 22 }}>
-        <div className="card stack-md">
-          <div className="row-wrap">
-            <Building2 size={18} className="text-emerald" />
-            <h3>Gasto consolidado por sede / activo</h3>
-          </div>
-          <div className="stack-sm">
-            {bySite.map((s) => (
-              <div key={s.name}>
-                <div className="row-between" style={{ fontSize: '0.88rem' }}>
-                  <span className="fw-bold">{s.name}</span>
-                  <span className="tabular">{s.sum.toFixed(2)} €</span>
-                </div>
-                <div className="meter-track">
-                  <div className="meter-fill" style={{ width: `${s.pct}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="card-stone stack-sm" style={{ justifyContent: 'center' }}>
-          <div className="row-wrap">
-            <FileSpreadsheet size={20} className="text-emerald" />
-            <h3>Modelo comercial frente a SaaS tradicionales</h3>
-          </div>
-          <p className="text-secondary">
-            Las plataformas externas de gestión de suministros cobran cuotas mensuales fijas por no intermediar
-            contratos. Gracias a nuestra alianza con el backoffice contable, bonificamos el <strong>100% de la
-            pre-contabilización</strong> a las empresas que optimicen sus suministros con nosotros.
-          </p>
-        </div>
-      </div>
-
-      {/* Derivación rápida de cartera B2B con alertas o multi-sede */}
-      {filtered.length > 0 && (
-        <form
-          className={`finding-row ${alertInvoices.length > 0 ? 'warning' : 'ok'}`}
-          style={{ marginBottom: 20, alignItems: 'center', flexWrap: 'wrap' }}
-          onSubmit={(e) => void handleCreatePortfolioLead(e)}
-        >
-          <div style={{ flex: 1, minWidth: 240 }}>
-            <div className="row-wrap" style={{ gap: 7 }}>
-              {alertInvoices.length > 0 ? (
-                <AlertTriangle size={17} className="text-terracotta" />
-              ) : (
-                <CheckCircle2 size={17} className="text-emerald" />
-              )}
-              <strong>
-                {alertInvoices.length > 0
-                  ? `${alertInvoices.length} factura(s) con alerta de sobrecoste detectadas`
-                  : `Optimizar cartera pre-contabilizada (${filtered.length} suministro/s)`}
-              </strong>
+      {bySite.length > 0 && (
+        <div className="grid-2" style={{ marginBottom: 22 }}>
+          <div className="card stack-md">
+            <div className="row-wrap">
+              <Building2 size={18} className="text-emerald" />
+              <h3>Gasto consolidado por sede / activo</h3>
             </div>
-            <p className="text-secondary" style={{ fontSize: '0.84rem', marginTop: 3 }}>
-              Deriva estos suministros en 1 clic a estudio multi-sede 3.0TD sin coste de gestión.
+            <div className="stack-sm">
+              {bySite.map((s) => (
+                <div key={s.name}>
+                  <div className="row-between" style={{ fontSize: '0.88rem' }}>
+                    <span className="fw-bold">{s.name}</span>
+                    <span className="tabular">{s.sum.toFixed(2)} €</span>
+                  </div>
+                  <div className="meter-track">
+                    <div className="meter-fill" style={{ width: `${s.pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="card-stone stack-sm" style={{ justifyContent: 'center' }}>
+            <div className="row-wrap">
+              <ShieldCheck size={20} className="text-emerald" />
+              <h3>Control contable y deduplicación</h3>
+            </div>
+            <p className="text-secondary" style={{ fontSize: '0.88rem' }}>
+              El servidor valida el cuadre exacto <code>Base + IEE + Cuota = Total</code> (tolerancia ±0,03 €) e impide
+              duplicados mediante huella SHA-256 por tenant. Las facturas permanecen en <strong>borrador</strong> hasta
+              verificación manual.
             </p>
           </div>
-          <div className="row-wrap" style={{ gap: 8 }}>
-            <input
-              id="b2b-lead-name"
-              className="input"
-              style={{ width: 175, padding: '8px 10px' }}
-              placeholder="Empresa / contacto"
-              value={companyContactName}
-              onChange={(e) => setCompanyContactName(e.target.value)}
-            />
-            <input
-              id="b2b-lead-phone"
-              className="input"
-              style={{ width: 145, padding: '8px 10px' }}
-              placeholder="Teléfono"
-              value={companyPhone}
-              onChange={(e) => setCompanyPhone(e.target.value)}
-            />
-            <button
-              id="b2b-create-portfolio-lead"
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={sendingLead}
-            >
-              {sendingLead ? 'Enviando...' : 'Solicitar optimización'}
-            </button>
+        </div>
+      )}
+
+      {/* Solicitud de estudio multi-sede con consentimiento granular */}
+      {filtered.length > 0 && (
+        <form
+          className={`finding-row ${alertInvoices.length > 0 ? 'warning' : 'ok'} stack-sm`}
+          style={{ marginBottom: 20, flexDirection: 'column', alignItems: 'stretch' }}
+          onSubmit={(e) => void handleCreatePortfolioLead(e)}
+        >
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <div className="row-wrap" style={{ gap: 7 }}>
+                {alertInvoices.length > 0 ? (
+                  <AlertTriangle size={17} className="text-terracotta" />
+                ) : (
+                  <CheckCircle2 size={17} className="text-emerald" />
+                )}
+                <strong>Solicitar estudio técnico multi-sede ({filtered.length} registro/s)</strong>
+              </div>
+              <p className="text-secondary" style={{ fontSize: '0.84rem', marginTop: 3 }}>
+                Sin prometer ahorros automáticos previos: revisamos tus facturas y enviamos comparativa documentada.
+              </p>
+            </div>
+            <div className="row-wrap" style={{ gap: 8 }}>
+              <input
+                id="b2b-lead-name"
+                className="input"
+                style={{ width: 175, padding: '8px 10px' }}
+                placeholder="Empresa / contacto"
+                value={companyContactName}
+                onChange={(e) => setCompanyContactName(e.target.value)}
+              />
+              <input
+                id="b2b-lead-phone"
+                className="input"
+                style={{ width: 145, padding: '8px 10px' }}
+                placeholder="Teléfono"
+                value={companyPhone}
+                onChange={(e) => setCompanyPhone(e.target.value)}
+              />
+              <button
+                id="b2b-create-portfolio-lead"
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={sendingLead}
+              >
+                {sendingLead ? 'Enviando...' : 'Solicitar estudio'}
+              </button>
+            </div>
+          </div>
+          <div className="row-wrap" style={{ gap: 14, fontSize: '0.8rem' }}>
+            <label className="checkbox-line">
+              <input type="checkbox" checked={leadConsentAudit} onChange={(e) => setLeadConsentAudit(e.target.checked)} />
+              <span>Consiento el tratamiento RGPD ({BRAND_CONFIG.consentPolicyVersion}) para este estudio *</span>
+            </label>
+            <label className="checkbox-line">
+              <input type="checkbox" checked={leadConsentGuardian} onChange={(e) => setLeadConsentGuardian(e.target.checked)} />
+              <span>Aviso opcional de renovaciones</span>
+            </label>
+            <label className="checkbox-line">
+              <input type="checkbox" checked={leadConsentComms} onChange={(e) => setLeadConsentComms(e.target.checked)} />
+              <span>Comunicaciones informativas (opcional)</span>
+            </label>
           </div>
         </form>
       )}
 
-      {/* Filtros de sede + Selector de vista (Resumen vs Libro Diario PGC) */}
+      {/* Filtros de sede + Selector de vista */}
       <div className="row-between" style={{ marginBottom: 14 }}>
         <div className="chip-row">
           {sites.map((s) => (
@@ -676,12 +839,17 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
         </div>
       </div>
 
-      {ledgerMode === 'resumen' ? (
+      {filtered.length === 0 ? (
+        <div className="card text-secondary">
+          No hay facturas contables registradas todavía en este tenant. Usa <strong>Añadir manual</strong> o{' '}
+          <strong>Importar borradores PDF</strong>.
+        </div>
+      ) : ledgerMode === 'resumen' ? (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Periodo</th>
+                <th>Fecha / Nº</th>
                 <th>Sede / Proveedor</th>
                 <th>PGC</th>
                 <th>Base</th>
@@ -689,22 +857,27 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
                 <th>Impuesto</th>
                 <th>Total</th>
                 <th>Estado</th>
-                <th></th>
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((r) => (
                 <tr key={r.id}>
-                  <td className="mono">{r.period}</td>
+                  <td className="mono">
+                    <div>{r.invoiceDate || r.period}</div>
+                    {r.invoiceNumber && <div className="text-muted" style={{ fontSize: '0.74rem' }}>{r.invoiceNumber}</div>}
+                  </td>
                   <td>
                     <div className="fw-bold">{r.siteName}</div>
                     <div className="text-muted">
-                      {r.provider} · <span className="mono">{r.cupsOrRef}</span>
+                      {r.provider} {r.issuerNif ? `(${r.issuerNif})` : ''} · <span className="mono">{r.cupsOrRef}</span>
                     </div>
                   </td>
                   <td>
                     <span className="mono fw-bold">{r.pgcAccount}</span>
-                    <div className="text-muted" style={{ fontSize: '0.75rem' }}>{r.pgcLabel}</div>
+                    <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                      Ded. {r.deductibleVatPercent ?? 100}%{r.isCreditNote ? ' · Abono' : ''}
+                    </div>
                   </td>
                   <td className="tabular">{r.baseImponible.toFixed(2)} €</td>
                   <td className="tabular">{r.ieeOrSpecialTax.toFixed(2)} €</td>
@@ -718,27 +891,42 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
                       className={`tag ${
                         r.status === 'alerta_sobrecoste'
                           ? 'tag-terracotta'
-                          : r.status === 'optimizada'
+                          : r.status === 'verificada' || r.status === 'optimizada'
                             ? 'tag-emerald'
-                            : 'tag-neutral'
+                            : 'tag-amber'
                       }`}
                     >
-                      {r.status === 'alerta_sobrecoste'
-                        ? 'Alerta sobrecoste'
-                        : r.status === 'optimizada'
-                          ? 'Optimizada'
-                          : 'Verificada'}
+                      {r.status === 'borrador'
+                        ? 'Borrador'
+                        : r.status === 'alerta_sobrecoste'
+                          ? 'Alerta'
+                          : r.status === 'optimizada'
+                            ? 'Optimizada'
+                            : 'Verificada'}
                     </span>
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      aria-label={`Eliminar ${r.id}`}
-                      onClick={() => void handleDelete(r.id)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="row-wrap" style={{ gap: 4 }}>
+                      {isStaff && r.status === 'borrador' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleVerifyInvoice(r.id)}
+                        >
+                          Verificar
+                        </button>
+                      )}
+                      {isStaff && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          aria-label={`Eliminar ${r.id}`}
+                          onClick={() => void handleDelete(r.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

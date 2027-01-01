@@ -153,16 +153,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <QrCode size={18} />
                 Auditar mi factura gratis
               </button>
-              <a
-                id="hero-secondary-whatsapp"
-                href={waHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-emerald"
-              >
-                <MessageCircle size={18} />
-                Enviar foto por WhatsApp
-              </a>
+              {waHref && (
+                <a
+                  id="hero-secondary-whatsapp"
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-emerald"
+                >
+                  <MessageCircle size={18} />
+                  Enviar foto por WhatsApp
+                </a>
+              )}
               <button
                 id="hero-tertiary-route"
                 type="button"
@@ -448,7 +450,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* SEMÁFORO PVPC 24H */}
+      {/* SEMÁFORO PVPC 24H (CON SOPORTE DST 23H/25H Y ETIQUETA DEMO) */}
       {pvpc && (
         <section className="section">
           <div className="container">
@@ -458,35 +460,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span className="section-eyebrow" style={{ marginBottom: 4 }}>
                     <Zap size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
                     Semáforo horario · {pvpc.dateLabel}
-                    {pvpc.updatedAtLabel ? ` · ${pvpc.updatedAtLabel} CET` : ''}
+                    {pvpc.updatedAtLabel ? ` · ${pvpc.updatedAtLabel}` : ''}
+                    {pvpc.timezone ? ` (${pvpc.timezone})` : ''}
+                    {pvpc.hoursCount ? ` · ${pvpc.hoursCount}h` : ''}
                   </span>
                   <h3>
-                    Precio de la luz hora a hora ({pvpc.isLiveRee ? 'PVPC oficial REE' : 'PVPC orientativo'})
+                    Precio de la luz hora a hora ({pvpc.isLiveRee ? 'PVPC oficial REE' : 'Perfil de demostración orientativo'})
                   </h3>
                 </div>
                 <div className="row-wrap">
-                  {pvpc.isLiveRee ? (
+                  {pvpc.isLiveRee && !pvpc.isDemoData ? (
                     <span id="pvpc-live-badge" className="tag tag-emerald">Datos oficiales REE en directo</span>
                   ) : (
-                    <span id="pvpc-live-badge" className="tag tag-neutral">Perfil orientativo</span>
+                    <span id="pvpc-live-badge" className="tag tag-amber">DATO DE DEMOSTRACIÓN (sin conexión REE)</span>
                   )}
-                  <span className="tag tag-emerald">Valle: {pvpc.minPrice.toFixed(3)} €/kWh</span>
-                  <span className="tag tag-amber">Media: {pvpc.avgPrice.toFixed(3)} €/kWh</span>
-                  <span className="tag tag-terracotta">Punta: {pvpc.maxPrice.toFixed(3)} €/kWh</span>
+                  <span className="tag tag-emerald">Valle: {pvpc.minPrice.toFixed(3)} {pvpc.unit || '€/kWh'}</span>
+                  <span className="tag tag-amber">Media: {pvpc.avgPrice.toFixed(3)} {pvpc.unit || '€/kWh'}</span>
+                  <span className="tag tag-terracotta">Punta: {pvpc.maxPrice.toFixed(3)} {pvpc.unit || '€/kWh'}</span>
                 </div>
               </div>
 
+              {pvpc.isDemoData && (
+                <div className="alert-banner alert-warning" role="status">
+                  <div>
+                    <strong>Aviso:</strong> No se ha podido obtener la serie oficial de Red Eléctrica en este instante.
+                    Los valores mostrados son un <strong>perfil de demostración</strong> sin valor tarifario real.
+                  </div>
+                </div>
+              )}
+
               <div className="pvpc-bars" role="img" aria-label="Gráfico de barras de precios eléctricos por hora">
-                {pvpc.hours.map((h) => {
-                  const pct = Math.max(16, Math.round((h.priceEurKwh / pvpc.maxPrice) * 100));
+                {pvpc.hours.map((h, idx) => {
+                  const pct = Math.max(16, Math.round((h.priceEurKwh / Math.max(0.01, pvpc.maxPrice)) * 100));
                   return (
                     <div
-                      key={h.hour}
+                      key={h.datetime || `${h.hour}-${idx}`}
                       className="pvpc-bar-wrap"
-                      title={`${String(h.hour).padStart(2, '0')}h: ${h.priceEurKwh.toFixed(3)} €/kWh (${h.period})`}
+                      title={`${String(h.hour).padStart(2, '0')}h: ${h.priceEurKwh.toFixed(3)} ${pvpc.unit || '€/kWh'} (${h.period})`}
                     >
                       <div className={`pvpc-bar ${h.period}`} style={{ height: `${pct}%` }} />
-                      <span className="pvpc-hour-lbl">{h.hour % 3 === 0 ? `${h.hour}h` : ''}</span>
+                      <span className="pvpc-hour-lbl">{idx % 3 === 0 ? `${h.hour}h` : ''}</span>
                     </div>
                   );
                 })}

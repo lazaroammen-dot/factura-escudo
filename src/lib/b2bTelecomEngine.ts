@@ -439,11 +439,13 @@ function evaluateComponents(
  */
 export function evaluateEnterpriseTelecom(
   catalog: EnterpriseTelecomOption[],
-  req: B2BTelecomRequirements
+  req: B2BTelecomRequirements,
+  referenceDateIso = new Date().toISOString().slice(0, 10)
 ): EnterpriseTelecomEvaluation[] {
   const taxInfo = resolvePostalTaxInfo(req.postalCode);
   const visibleCatalog = catalog.filter((item) => {
     if (!item.regionsAvailable.includes(taxInfo.regime)) return false;
+    if (item.validUntil && item.validUntil < referenceDateIso) return false;
     if (item.verificationStatus === 'presupuesto_pendiente' && !req.includePendingQuotes) return false;
     if (item.verificationStatus === 'ejemplo_sintetico' && !req.includeSyntheticExamples) return false;
     return true;

@@ -187,6 +187,8 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
   const [solarSurplusKwhMonth, setSolarSurplusKwhMonth] = useState(260);
   const [buyPriceKwh, setBuyPriceKwh] = useState(0.132);
   const [surplusPriceKwh, setSurplusPriceKwh] = useState(0.08);
+  const [bvMonthlyFeeEur, setBvMonthlyFeeEur] = useState(2.5);
+  const [bvExpiryMonths, setBvExpiryMonths] = useState(12);
 
   const solarCalc = useMemo(() => {
     const taxInfo = resolvePostalTaxInfo(solarCp);
@@ -199,7 +201,8 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
     let annualSimplified = 0;
     let annualVirtualBattery = 0;
     let lostSurplusEur = 0;
-    let bvWalletEur = 0;
+    let expiredWalletEur = 0;
+    const walletBuckets: { amount: number; monthAdded: number }[] = [];
 
     for (let m = 0; m < 12; m += 1) {
       const gridKwh = solarGridKwhMonth * gridWeights[m];
@@ -211,7 +214,7 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
       const billNoComp = ((energyCost + monthlyFixedBase) * (1 + taxInfo.ieeRate) + meterMonth) * (1 + taxInfo.electricityTaxRate);
       annualNoComp += billNoComp;
 
-      // 2) Compensación simplificada clásica (tope = energía consumida ese mes)
+      // 2) Compensación simplificada clásica (RD 244/2019: tope estricto = energía consumida ese mes)
       const appliedComp = Math.min(energyCost, surplusValue);
       lostSurplusEur += Math.max(0, surplusValue - energyCost);
       const billSimp =
@@ -219,25 +222,44 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
         (1 + taxInfo.electricityTaxRate);
       annualSimplified += billSimp;
 
-      // 3) Batería Virtual (excedentes no compensados se guardan en hucha € y descuentan fijo/impuestos)
+      // 3) Batería Virtual con cuota mensual y caducidad de saldo configurable
+      for (const bucket of walletBuckets) {
+        if (bucket.amount > 0 && m - bucket.monthAdded >= bvExpiryMonths) {
+          expiredWalletEur += bucket.amount;
+          bucket.amount = 0;
+        }
+      }
       const excessForWallet = Math.max(0, surplusValue - energyCost);
-      bvWalletEur += excessForWallet;
-      const grossAfterEnergyComp = billSimp;
-      const usedFromWallet = Math.min(bvWalletEur, grossAfterEnergyComp);
-      bvWalletEur -= usedFromWallet;
-      annualVirtualBattery += Math.max(0, grossAfterEnergyComp - usedFromWallet);
+      if (excessForWallet > 0) {
+        walletBuckets.push({ amount: excessForWallet, monthAdded: m });
+      }
+      const bvFeeWithTax = bvMonthlyFeeEur * (1 + taxInfo.electricityTaxRate);
+      const grossAfterEnergyComp = billSimp + bvFeeWithTax;
+      let toCover = grossAfterEnergyComp;
+      for (const bucket of walletBuckets) {
+        if (toCover <= 0) break;
+        if (bucket.amount <= 0) continue;
+        const take = Math.min(bucket.amount, toCover);
+        bucket.amount -= take;
+        toCover -= take;
+      }
+      annualVirtualBattery += Math.max(0, toCover);
     }
+
+    const remainingWalletEur = walletBuckets.reduce((s, b) => s + b.amount, 0);
 
     return {
       taxInfo,
       annualNoComp: Number(annualNoComp.toFixed(0)),
       annualSimplified: Number(annualSimplified.toFixed(0)),
       annualVirtualBattery: Number(annualVirtualBattery.toFixed(0)),
-      savedByBvEur: Number(Math.max(0, annualSimplified - annualVirtualBattery).toFixed(0)),
+      annualBvFeeEur: Number((bvMonthlyFeeEur * 12 * (1 + taxInfo.electricityTaxRate)).toFixed(0)),
+      savedByBvEur: Number((annualSimplified - annualVirtualBattery).toFixed(0)),
       lostSurplusEur: Number(lostSurplusEur.toFixed(0)),
-      remainingWalletEur: Number(bvWalletEur.toFixed(0)),
+      expiredWalletEur: Number(expiredWalletEur.toFixed(0)),
+      remainingWalletEur: Number(remainingWalletEur.toFixed(0)),
     };
-  }, [solarCp, solarPowerKw, solarGridKwhMonth, solarSurplusKwhMonth, buyPriceKwh, surplusPriceKwh]);
+  }, [solarCp, solarPowerKw, solarGridKwhMonth, solarSurplusKwhMonth, buyPriceKwh, surplusPriceKwh, bvMonthlyFeeEur, bvExpiryMonths]);
 
   return (
     <div className="container section">
@@ -686,13 +708,39 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                   onChange={(e) => setSurplusPriceKwh(Math.max(0.01, Number(e.target.value) || 0.08))}
                 />
               </div>
+              <div className="field">
+                <label htmlFor="solar-bv-fee">Cuota mensual Batería Virtual (€/mes sin IVA)</label>
+                <input
+                  id="solar-bv-fee"
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="20"
+                  className="input tabular"
+                  value={bvMonthlyFeeEur}
+                  onChange={(e) => setBvMonthlyFeeEur(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-bv-expiry">Caducidad saldo BV (meses)</label>
+                <select
+                  id="solar-bv-expiry"
+                  className="select"
+                  value={bvExpiryMonths}
+                  onChange={(e) => setBvExpiryMonths(Number(e.target.value))}
+                >
+                  <option value={6}>6 meses</option>
+                  <option value={12}>12 meses</option>
+                  <option value={24}>Sin caducidad anual (24m)</option>
+                </select>
+              </div>
             </div>
           </div>
 
           <div className="card-elevated stack-md" style={{ justifyContent: 'space-between' }}>
             <div className="stack-md">
               <div className="row-between">
-                <span className="section-eyebrow" style={{ marginBottom: 0 }}>Comparativa anual (12 meses)</span>
+                <span className="section-eyebrow" style={{ marginBottom: 0 }}>Simulación orientativa · 12 meses</span>
                 <span className="tag tag-neutral">
                   {solarCalc.taxInfo.province} · {solarCalc.taxInfo.taxName} {(solarCalc.taxInfo.electricityTaxRate * 100).toFixed(0)}%
                 </span>
@@ -705,36 +753,39 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
                   <div className="kpi-sub">Pagas toda la red importada</div>
                 </div>
                 <div className="card-stone">
-                  <div className="kpi-label">Compensación clásica</div>
+                  <div className="kpi-label">Compensación simplificada (RD 244/2019)</div>
                   <div className="kpi-value" style={{ fontSize: '1.35rem' }}>{solarCalc.annualSimplified} €</div>
-                  <div className="kpi-sub">Tope: término energía mensual</div>
+                  <div className="kpi-sub">Tope estricto: coste energía mensual</div>
                 </div>
                 <div className="proposal-metric highlight">
-                  <div className="kpi-label">Con Batería Virtual</div>
+                  <div className="kpi-label">Con Batería Virtual (incl. cuota {solarCalc.annualBvFeeEur} €/año)</div>
                   <div className="kpi-value text-emerald" style={{ fontSize: '1.45rem' }}>
                     {solarCalc.annualVirtualBattery} €
                   </div>
-                  <div className="kpi-sub">Acumula saldo verano → invierno</div>
+                  <div className="kpi-sub">Caducidad saldo: {bvExpiryMonths} meses</div>
                 </div>
                 <div className="card-stone">
-                  <div className="kpi-label">Excedentes salvados BV</div>
-                  <div className="kpi-value text-emerald" style={{ fontSize: '1.35rem' }}>
-                    +{solarCalc.savedByBvEur} €
+                  <div className="kpi-label">Diferencia neta BV vs simplificada</div>
+                  <div className={`kpi-value ${solarCalc.savedByBvEur > 0 ? 'text-emerald' : ''}`} style={{ fontSize: '1.35rem' }}>
+                    {solarCalc.savedByBvEur >= 0 ? `+${solarCalc.savedByBvEur}` : solarCalc.savedByBvEur} €
                   </div>
-                  <div className="kpi-sub">Hucha libre fin de año: {solarCalc.remainingWalletEur} €</div>
+                  <div className="kpi-sub">
+                    Hucha fin año: {solarCalc.remainingWalletEur} € · Caducado: {solarCalc.expiredWalletEur} €
+                  </div>
                 </div>
               </div>
 
-              <div className={`finding-row ${solarCalc.lostSurplusEur >= 40 ? 'ok' : 'warning'}`}>
+              <div className={`finding-row ${solarCalc.savedByBvEur > 0 ? 'ok' : 'warning'}`}>
                 <div className="stack-sm">
                   <div className="fw-bold">
-                    {solarCalc.lostSurplusEur >= 40
-                      ? `Sin Batería Virtual pierdes ~${solarCalc.lostSurplusEur} €/año de excedentes en verano`
-                      : 'Con tu perfil actual, la compensación simplificada aprovecha casi todo el excedente'}
+                    {solarCalc.savedByBvEur > 0
+                      ? `Simulación orientativa: la Batería Virtual mejora en ~${solarCalc.savedByBvEur} €/año tras descontar su cuota`
+                      : 'Con esta cuota mensual de Batería Virtual y tu volumen de excedentes, la compensación simplificada resulta igual o mejor'}
                   </div>
                   <p className="text-secondary" style={{ fontSize: '0.85rem' }}>
-                    El simulador aplica curva estacional (más red en invierno, más sol en verano). Verifica siempre que
-                    la tarifa solar no cobre cuota mensual de Batería Virtual superior al ahorro extra.
+                    Esta simulación es orientativa y separada de tu auditoría de factura real. En la compensación
+                    simplificada el límite legal es el término de energía mensual (nunca descuenta potencia ni peajes
+                    fijos). Comprueba las condiciones de caducidad y cuota fija de cada comercializadora.
                   </p>
                 </div>
               </div>

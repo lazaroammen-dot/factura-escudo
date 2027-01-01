@@ -1,7 +1,7 @@
 import { AuditInput } from '../types/domain';
 
 interface CompactStudyPayload {
-  v: 1;
+  v: 1 | 2;
   seg: 'h' | 'e';
   sup: AuditInput['supplyType'];
   prov: string;
@@ -73,22 +73,31 @@ function base64UrlToUtf8(b64u: string): string {
 }
 
 /**
- * Codifica un estudio técnico anónimo en Base64URL.
- * PRIVACIDAD: nunca incluye CUPS, nombre de archivo ni datos personales.
+ * Codifica un estudio técnico en Base64URL (v2).
+ * AVISO DE PRIVACIDAD: Base64URL es una codificación legible, NO cifrado.
+ * - Nunca incluye CUPS, nombre, teléfono, email ni nombre de archivo.
+ * - Con `maskPostalCode = true` generaliza el código postal a la capital de provincia (XX001)
+ *   para reducir riesgo de reidentificación por combinación CP + consumo + importe.
  */
-export function encodeStudyParam(input: AuditInput): string {
+export function encodeStudyParam(
+  input: AuditInput,
+  options?: { maskPostalCode?: boolean }
+): string {
   const b = input.b2bTelecomProfile;
+  const cleanCp = (input.postalCode || '28010').replace(/\D/g, '').slice(0, 5) || '28010';
+  const cpOut = options?.maskPostalCode && cleanCp.length === 5 ? `${cleanCp.slice(0, 2)}001` : cleanCp;
+
   const payload: CompactStudyPayload = {
-    v: 1,
+    v: 2,
     seg: input.segment === 'empresa' ? 'e' : 'h',
     sup: input.supplyType,
     prov: (input.provider || 'Actual').slice(0, 60),
-    cp: (input.postalCode || '28010').replace(/\D/g, '').slice(0, 5) || '28010',
+    cp: cpOut,
     days: Math.round(input.billingDays || 30),
     tot: Number((input.currentTotalEurPeriod || 0).toFixed(2)),
     p1: input.powerP1Kw,
     p2: input.powerP2Kw,
-    pk: input.powerPeakMeasuredKw,
+    pk: input.hasMeasuredMaximeter ? input.powerPeakMeasuredKw : undefined,
     k1: input.kwhP1,
     k2: input.kwhP2,
     k3: input.kwhP3,
@@ -138,7 +147,7 @@ export function decodeStudyParam(raw: string): AuditInput | null {
   try {
     if (!raw || raw.length > 3500) return null;
     const parsed = JSON.parse(base64UrlToUtf8(raw)) as Partial<CompactStudyPayload>;
-    if (!parsed || parsed.v !== 1) return null;
+    if (!parsed || (parsed.v !== 1 && parsed.v !== 2)) return null;
     if (!['luz_20td', 'luz_30td', 'gas', 'teleco'].includes(String(parsed.sup))) return null;
 
     const cp = typeof parsed.cp === 'string' && /^\d{5}$/.test(parsed.cp) ? parsed.cp : '28010';
@@ -150,11 +159,12 @@ export function decodeStudyParam(raw: string): AuditInput | null {
       supplyType: parsed.sup as AuditInput['supplyType'],
       provider: typeof parsed.prov === 'string' ? parsed.prov.slice(0, 60) : 'Actual',
       postalCode: cp,
-      billingDays: Number.isFinite(Number(parsed.days)) ? Math.max(15, Math.min(366, Number(parsed.days))) : 30,
-      currentTotalEurPeriod: Number.isFinite(Number(parsed.tot)) ? Math.max(1, Number(parsed.tot)) : 95,
+      billingDays: Number.isFinite(Number(parsed.days)) ? Math.max(1, Math.min(366, Number(parsed.days))) : 30,
+      currentTotalEurPeriod: Number.isFinite(Number(parsed.tot)) ? Math.max(0, Number(parsed.tot)) : 0,
       powerP1Kw: typeof parsed.p1 === 'number' ? parsed.p1 : undefined,
       powerP2Kw: typeof parsed.p2 === 'number' ? parsed.p2 : undefined,
       powerPeakMeasuredKw: typeof parsed.pk === 'number' ? parsed.pk : undefined,
+      hasMeasuredMaximeter: typeof parsed.pk === 'number' && parsed.pk > 0,
       kwhP1: typeof parsed.k1 === 'number' ? parsed.k1 : undefined,
       kwhP2: typeof parsed.k2 === 'number' ? parsed.k2 : undefined,
       kwhP3: typeof parsed.k3 === 'number' ? parsed.k3 : undefined,

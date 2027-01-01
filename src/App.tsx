@@ -1,21 +1,19 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Tag, X } from 'lucide-react';
 import { Footer } from './components/Footer';
 import { ActiveRoute, Header } from './components/Header';
 import { HomeView } from './components/HomeView';
 import { LegalDocType, LegalModal } from './components/LegalModal';
+import { PrivateAccessGate } from './components/PrivateAccessGate';
 import { BRAND_CONFIG } from './config/brand';
 import { INITIAL_ENTERPRISE_TELECOM_CATALOG } from './data/b2bTelecomSeed';
-import {
-  ALL_INITIAL_TARIFFS,
-  INITIAL_B2B_INVOICES,
-  INITIAL_EXPEDIENTES,
-} from './data/spanishMarketSeed';
+import { ALL_INITIAL_TARIFFS } from './data/spanishMarketSeed';
 import { api } from './lib/api';
 import { decodeStudyParam } from './lib/shareableStudy';
 import {
   AnyTariff,
   AuditInput,
+  AuthSessionResponse,
   B2BInvoiceRecord,
   Collaborator,
   ComparatorPreset,
@@ -25,57 +23,6 @@ import {
   PvpcTodayData,
   StoreData,
 } from './types/domain';
-
-const STORE_MIRROR_KEY = 'fe_store_mirror_v1';
-
-interface StoreMirror {
-  updatedAt: string;
-  hasCustomChanges: boolean;
-  store: StoreData;
-}
-
-function readStoreMirror(): StoreMirror | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(STORE_MIRROR_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoreMirror;
-    return parsed?.store ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoreMirror(store: StoreData): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const payload: StoreMirror = {
-      updatedAt: new Date().toISOString(),
-      hasCustomChanges: true,
-      store,
-    };
-    window.localStorage.setItem(STORE_MIRROR_KEY, JSON.stringify(payload));
-  } catch {
-    // Almacenamiento local no disponible o lleno
-  }
-}
-
-function looksLikeFreshServerSeed(
-  expedientes: Expediente[],
-  b2bInvoices: B2BInvoiceRecord[],
-  collaborators: Collaborator[]
-): boolean {
-  const defaultExpIds = new Set(['EXP-2026-014', 'EXP-2026-015', 'EXP-2026-016']);
-  const expIsDefault =
-    expedientes.length === 3 &&
-    expedientes.every((e) => defaultExpIds.has(e.id)) &&
-    expedientes.find((e) => e.id === 'EXP-2026-014')?.status === 'activo' &&
-    expedientes.find((e) => e.id === 'EXP-2026-015')?.status === 'liquidado' &&
-    expedientes.find((e) => e.id === 'EXP-2026-016')?.status === 'tramitacion';
-  const b2bIsDefault = b2bInvoices.length === 4 && b2bInvoices.every((b) => /^B2B-10[1-4]$/.test(b.id));
-  const colIsDefault = collaborators.length === 3 && collaborators.every((c) => /^COL-00[1-3]$/.test(c.id));
-  return expIsDefault && b2bIsDefault && colIsDefault;
-}
 
 const AuditorView = React.lazy(() =>
   import('./components/AuditorView').then((m) => ({ default: m.AuditorView }))
@@ -101,7 +48,7 @@ const PartnerBackofficeView = React.lazy(() =>
 
 const ROUTE_TITLES: Record<ActiveRoute, string> = {
   inicio: `${BRAND_CONFIG.name} — Comparador, Auditoría y Contabilización de Energía y Telefonía en España`,
-  auditor: `Auditor Forense de Facturas (QR CNMC, PDF y CSV Datadis) | ${BRAND_CONFIG.name}`,
+  auditor: `Auditor de Facturas (QR CNMC, PDF y CSV Datadis) | ${BRAND_CONFIG.name}`,
   comparador: `Comparador de Luz, Gas y Fibra Real 12 Meses | ${BRAND_CONFIG.name}`,
   calculadoras: `Calculadoras de Potencia, Solar BV, Bono Social y Permanencia | ${BRAND_CONFIG.name}`,
   guias: `Guías de Compañías, Derechos de Alta BOE y Preguntas Frecuentes | ${BRAND_CONFIG.name}`,
@@ -110,8 +57,10 @@ const ROUTE_TITLES: Record<ActiveRoute, string> = {
   partner: `Panel Backoffice Partner y Conciliación | ${BRAND_CONFIG.name}`,
 };
 
+const PRIVATE_ROUTES: Set<ActiveRoute> = new Set(['partner', 'b2b']);
+
 const DEFAULT_SETTINGS: PartnerSettings = {
-  partnerName: 'Cliente Partner Backoffice (Energía + Telefonía)',
+  partnerName: 'Panel Backoffice (Energía + Telefonía)',
   partnerSplitPercent: BRAND_CONFIG.defaults.partnerSplitPercent,
   clawbackReservePercent: BRAND_CONFIG.defaults.clawbackReservePercent,
   honestyThresholdEurYear: BRAND_CONFIG.defaults.honestyThresholdEurYear,
@@ -119,12 +68,6 @@ const DEFAULT_SETTINGS: PartnerSettings = {
   defaultAdvisorName: 'Equipo FacturaEscudo',
   notes: '',
 };
-
-function detectInitialPartnerMode(): boolean {
-  if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('modo') === 'partner' || params.get('view') === 'partner';
-}
 
 function detectInitialStudy(): AuditInput | null {
   if (typeof window === 'undefined') return null;
@@ -135,18 +78,15 @@ function detectInitialStudy(): AuditInput | null {
 
 export const App: React.FC = () => {
   const [initialStudy] = useState<AuditInput | null>(() => detectInitialStudy());
-  const [partnerMode, setPartnerMode] = useState<boolean>(() => detectInitialPartnerMode());
-  const [route, setRoute] = useState<ActiveRoute>(() => {
-    if (detectInitialPartnerMode()) return 'partner';
-    if (initialStudy) return 'auditor';
-    return 'inicio';
-  });
+  const [route, setRoute] = useState<ActiveRoute>(() => (initialStudy ? 'auditor' : 'inicio'));
+  const [session, setSession] = useState<AuthSessionResponse | null>(null);
   const [tariffs, setTariffs] = useState<AnyTariff[]>(ALL_INITIAL_TARIFFS);
   const [enterpriseTelecom, setEnterpriseTelecom] = useState<EnterpriseTelecomOption[]>(
     INITIAL_ENTERPRISE_TELECOM_CATALOG
   );
-  const [expedientes, setExpedientes] = useState<Expediente[]>(INITIAL_EXPEDIENTES);
-  const [b2bInvoices, setB2BInvoices] = useState<B2BInvoiceRecord[]>(INITIAL_B2B_INVOICES);
+  // Datos privados SIEMPRE vacíos hasta autenticación verificada en servidor (sin mirror en localStorage)
+  const [expedientes, setExpedientes] = useState<Expediente[]>([]);
+  const [b2bInvoices, setB2BInvoices] = useState<B2BInvoiceRecord[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [settings, setSettings] = useState<PartnerSettings>(DEFAULT_SETTINGS);
   const [pvpc, setPvpc] = useState<PvpcTodayData | null>(null);
@@ -157,6 +97,8 @@ export const App: React.FC = () => {
   const [cookiesAccepted, setCookiesAccepted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     try {
+      // Eliminar cualquier resto legado del espejo PII inseguro de versiones previas
+      window.localStorage.removeItem('fe_store_mirror_v1');
       return window.sessionStorage.getItem('fe_cookies_ok') === '1';
     } catch {
       return true;
@@ -166,35 +108,9 @@ export const App: React.FC = () => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
-    return ref ? ref.trim().toUpperCase().slice(0, 28) : null;
+    return ref ? ref.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 28) : null;
   });
   const [toast, setToast] = useState<string | null>(null);
-
-  const storeRef = useRef<StoreData>({
-    tariffs,
-    enterpriseTelecom,
-    expedientes,
-    b2bInvoices,
-    collaborators,
-    partnerSettings: settings,
-  });
-
-  useEffect(() => {
-    storeRef.current = {
-      tariffs,
-      enterpriseTelecom,
-      expedientes,
-      b2bInvoices,
-      collaborators,
-      partnerSettings: settings,
-    };
-  }, [tariffs, enterpriseTelecom, expedientes, b2bInvoices, collaborators, settings]);
-
-  const persistMirror = (override?: Partial<StoreData>) => {
-    const next: StoreData = { ...storeRef.current, ...(override || {}) };
-    storeRef.current = next;
-    writeStoreMirror(next);
-  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -203,62 +119,109 @@ export const App: React.FC = () => {
     }, 3800);
   };
 
+  // Título y meta robots dinámicos (noindex en paneles privados)
   useEffect(() => {
     document.title = ROUTE_TITLES[route] || ROUTE_TITLES.inicio;
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'robots';
+      document.head.appendChild(meta);
+    }
+    meta.content = PRIVATE_ROUTES.has(route) ? 'noindex, nofollow, noarchive' : 'index, follow';
   }, [route]);
 
+  const loadPrivateResources = useCallback(async (sess: AuthSessionResponse) => {
+    if (!sess.authenticated || !sess.user) {
+      setExpedientes([]);
+      setB2BInvoices([]);
+      setCollaborators([]);
+      setSettings(DEFAULT_SETTINGS);
+      return;
+    }
+    const role = sess.user.role;
+    const isStaff = role === 'partner' || role === 'admin';
+
+    const calls = [
+      api.getExpedientes(),
+      api.getB2BInvoices(),
+      ...(isStaff
+        ? [
+            api.getPartnerSettings(),
+            api.getCollaborators(),
+            api.getPartnerTariffs(),
+            api.getPartnerEnterpriseTelecom(),
+          ]
+        : []),
+    ] as const;
+
+    const results = await Promise.allSettled(calls);
+    const [eRes, bRes, sRes, cRes, ptRes, petRes] = results;
+    if (eRes?.status === 'fulfilled') setExpedientes(eRes.value as Expediente[]);
+    if (bRes?.status === 'fulfilled') setB2BInvoices(bRes.value as B2BInvoiceRecord[]);
+    if (isStaff) {
+      if (sRes?.status === 'fulfilled') setSettings(sRes.value as PartnerSettings);
+      if (cRes?.status === 'fulfilled') setCollaborators(cRes.value as Collaborator[]);
+      if (ptRes?.status === 'fulfilled' && Array.isArray(ptRes.value) && ptRes.value.length > 0) {
+        setTariffs(ptRes.value as AnyTariff[]);
+      }
+      if (petRes?.status === 'fulfilled' && Array.isArray(petRes.value) && petRes.value.length > 0) {
+        setEnterpriseTelecom(petRes.value as EnterpriseTelecomOption[]);
+      }
+    }
+  }, []);
+
+  // Carga inicial ESTRICTAMENTE PÚBLICA (catálogos whitelist sin comisiones + PVPC + estado de sesión)
   useEffect(() => {
     let active = true;
     void Promise.allSettled([
       api.getTariffs(),
-      api.getExpedientes(),
-      api.getB2BInvoices(),
-      api.getPartnerSettings(),
-      api.getPvpcToday(),
-      api.getCollaborators(),
       api.getEnterpriseTelecom(),
-    ]).then(([tRes, eRes, bRes, sRes, pRes, cRes, etRes]) => {
+      api.getPvpcToday(),
+      api.getSession(),
+    ]).then(([tRes, etRes, pRes, sRes]) => {
       if (!active) return;
+      if (tRes.status === 'fulfilled' && tRes.value.length > 0) setTariffs(tRes.value);
+      if (etRes.status === 'fulfilled' && etRes.value.length > 0) setEnterpriseTelecom(etRes.value);
       if (pRes.status === 'fulfilled') setPvpc(pRes.value);
-
-      const srvTariffs = tRes.status === 'fulfilled' && tRes.value.length > 0 ? tRes.value : null;
-      const srvExp = eRes.status === 'fulfilled' ? eRes.value : null;
-      const srvB2b = bRes.status === 'fulfilled' ? bRes.value : null;
-      const srvSettings = sRes.status === 'fulfilled' ? sRes.value : null;
-      const srvCols = cRes.status === 'fulfilled' ? cRes.value : null;
-      const srvEntTel = etRes.status === 'fulfilled' && etRes.value.length > 0 ? etRes.value : null;
-
-      const mirror = readStoreMirror();
-      const serverIsSeed =
-        srvExp && srvB2b && srvCols && looksLikeFreshServerSeed(srvExp, srvB2b, srvCols);
-
-      if (mirror?.hasCustomChanges && serverIsSeed) {
-        const m = mirror.store;
-        if (Array.isArray(m.tariffs) && m.tariffs.length > 0) setTariffs(m.tariffs);
-        if (Array.isArray(m.enterpriseTelecom) && m.enterpriseTelecom.length > 0) {
-          setEnterpriseTelecom(m.enterpriseTelecom);
+      if (sRes.status === 'fulfilled') {
+        setSession(sRes.value);
+        if (sRes.value.authenticated) {
+          void loadPrivateResources(sRes.value);
         }
-        if (Array.isArray(m.expedientes)) setExpedientes(m.expedientes);
-        if (Array.isArray(m.b2bInvoices)) setB2BInvoices(m.b2bInvoices);
-        if (Array.isArray(m.collaborators)) setCollaborators(m.collaborators);
-        if (m.partnerSettings) setSettings(m.partnerSettings);
-        void api.restoreStoreSnapshot(m).catch(() => {
-          // Mantener copia local aunque la re-hidratación remota falle
-        });
-        return;
       }
-
-      if (srvTariffs) setTariffs(srvTariffs);
-      if (srvEntTel) setEnterpriseTelecom(srvEntTel);
-      if (srvExp) setExpedientes(srvExp);
-      if (srvB2b) setB2BInvoices(srvB2b);
-      if (srvSettings) setSettings(srvSettings);
-      if (srvCols) setCollaborators(srvCols);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadPrivateResources]);
+
+  const handleAuthenticated = (nextSession: AuthSessionResponse) => {
+    setSession(nextSession);
+    void loadPrivateResources(nextSession);
+    notify(`Sesión verificada (${nextSession.user?.email} · ${nextSession.user?.role}).`);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Limpiar estado local igualmente
+    }
+    setSession((prev) => ({
+      authenticated: false,
+      authConfigured: prev?.authConfigured ?? false,
+      persistence: prev?.persistence,
+    }));
+    setExpedientes([]);
+    setB2BInvoices([]);
+    setCollaborators([]);
+    setSettings(DEFAULT_SETTINGS);
+    void api.getTariffs().then((t) => t.length > 0 && setTariffs(t)).catch(() => {});
+    void api.getEnterpriseTelecom().then((et) => et.length > 0 && setEnterpriseTelecom(et)).catch(() => {});
+    if (route === 'partner') setRoute('inicio');
+    notify('Sesión cerrada.');
+  };
 
   const handleLoadSampleAudit = (sampleId: string) => {
     setPendingSampleId(sampleId);
@@ -267,7 +230,7 @@ export const App: React.FC = () => {
   };
 
   const handleSimulateRef = (code: string) => {
-    const clean = code.trim().toUpperCase();
+    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 28);
     setActiveRefCode(clean);
     setRoute('auditor');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -283,7 +246,6 @@ export const App: React.FC = () => {
     if (Array.isArray(data.b2bInvoices)) setB2BInvoices(data.b2bInvoices);
     if (Array.isArray(data.collaborators)) setCollaborators(data.collaborators);
     if (data.partnerSettings) setSettings(data.partnerSettings);
-    persistMirror(data);
   };
 
   const handleAcceptCookies = () => {
@@ -294,6 +256,13 @@ export const App: React.FC = () => {
       // Sin almacenamiento disponible
     }
   };
+
+  const isStaff = Boolean(
+    session?.authenticated &&
+      session.user &&
+      (session.user.role === 'partner' || session.user.role === 'admin')
+  );
+  const isAuthenticated = Boolean(session?.authenticated && session.user);
 
   return (
     <div className="app-shell">
@@ -311,8 +280,7 @@ export const App: React.FC = () => {
           <div className="container row-between">
             <span className="row-wrap" style={{ gap: 6 }}>
               <Tag size={14} />
-              Visita atribuida al colaborador <strong className="mono">{activeRefCode}</strong> (las nuevas
-              solicitudes quedarán registradas bajo este código).
+              Visita atribuida al colaborador <strong className="mono">{activeRefCode}</strong>.
             </span>
             <button
               type="button"
@@ -339,7 +307,9 @@ export const App: React.FC = () => {
         activeRoute={route}
         onNavigate={(next) => setRoute(next)}
         whatsappNumber={settings.whatsappNumber}
-        showPartnerTab={partnerMode}
+        showPartnerTab={isStaff}
+        authUser={session?.user || null}
+        onLogout={handleLogout}
       />
 
       <main className="main-content">
@@ -372,24 +342,13 @@ export const App: React.FC = () => {
               partnerSplitPercent={settings.partnerSplitPercent}
               whatsappNumber={settings.whatsappNumber}
               activeRefCode={activeRefCode}
+              isAuthenticated={isAuthenticated}
               initialSampleId={pendingSampleId}
               initialStudyInput={pendingStudyInput}
               onConsumeInitialSample={() => setPendingSampleId(null)}
               onConsumeInitialStudy={() => setPendingStudyInput(null)}
-              onExpedienteCreated={(exp) => {
-                setExpedientes((prev) => {
-                  const next = [exp, ...prev];
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
-              onB2BInvoiceAdded={(inv) => {
-                setB2BInvoices((prev) => {
-                  const next = [inv, ...prev];
-                  persistMirror({ b2bInvoices: next });
-                  return next;
-                });
-              }}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+              onB2BInvoiceAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
               onNotify={notify}
             />
           )}
@@ -403,13 +362,7 @@ export const App: React.FC = () => {
               activeRefCode={activeRefCode}
               initialPowerKw={comparatorPreset?.powerKw ?? null}
               initialPreset={comparatorPreset}
-              onExpedienteCreated={(exp) => {
-                setExpedientes((prev) => {
-                  const next = [exp, ...prev];
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
               onNotify={notify}
             />
           )}
@@ -447,27 +400,12 @@ export const App: React.FC = () => {
               invoices={b2bInvoices}
               partnerSplitPercent={settings.partnerSplitPercent}
               activeRefCode={activeRefCode}
-              onAdded={(inv) => {
-                setB2BInvoices((prev) => {
-                  const next = [inv, ...prev];
-                  persistMirror({ b2bInvoices: next });
-                  return next;
-                });
-              }}
-              onDeleted={(id) => {
-                setB2BInvoices((prev) => {
-                  const next = prev.filter((i) => i.id !== id);
-                  persistMirror({ b2bInvoices: next });
-                  return next;
-                });
-              }}
-              onExpedienteCreated={(exp) => {
-                setExpedientes((prev) => {
-                  const next = [exp, ...prev];
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
+              session={session}
+              onAuthenticated={handleAuthenticated}
+              onAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
+              onUpdated={(inv) => setB2BInvoices((prev) => prev.map((i) => (i.id === inv.id ? inv : i)))}
+              onDeleted={(id) => setB2BInvoices((prev) => prev.filter((i) => i.id !== id))}
+              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
               onNotify={notify}
             />
           )}
@@ -477,100 +415,52 @@ export const App: React.FC = () => {
               collaborators={collaborators}
               expedientes={expedientes}
               partnerSplitPercent={settings.partnerSplitPercent}
-              onAdded={(col) => {
-                setCollaborators((prev) => {
-                  const next = [col, ...prev];
-                  persistMirror({ collaborators: next });
-                  return next;
-                });
-              }}
-              onDeleted={(id) => {
-                setCollaborators((prev) => {
-                  const next = prev.filter((c) => c.id !== id);
-                  persistMirror({ collaborators: next });
-                  return next;
-                });
-              }}
+              canManageCollaborators={isStaff}
+              onAdded={(col) => setCollaborators((prev) => [col, ...prev])}
+              onDeleted={(id) => setCollaborators((prev) => prev.filter((c) => c.id !== id))}
               onSimulateRef={handleSimulateRef}
               onNotify={notify}
             />
           )}
 
-          {route === 'partner' && (
-            <PartnerBackofficeView
-              expedientes={expedientes}
-              tariffs={tariffs}
-              enterpriseTelecom={enterpriseTelecom}
-              settings={settings}
-              onSettingsUpdated={(nextSettings) => {
-                setSettings(nextSettings);
-                persistMirror({ partnerSettings: nextSettings });
-              }}
-              onExpedienteCreated={(exp) => {
-                setExpedientes((prev) => {
-                  const next = [exp, ...prev];
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
-              onExpedienteUpdated={(exp) => {
-                setExpedientes((prev) => {
-                  const next = prev.map((e) => (e.id === exp.id ? exp : e));
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
-              onExpedientesReplaced={(list) => {
-                setExpedientes(list);
-                persistMirror({ expedientes: list });
-              }}
-              onExpedienteDeleted={(id) => {
-                setExpedientes((prev) => {
-                  const next = prev.filter((e) => e.id !== id);
-                  persistMirror({ expedientes: next });
-                  return next;
-                });
-              }}
-              onTariffUpdated={(tariff) => {
-                setTariffs((prev) => {
-                  const next = prev.map((t) => (t.id === tariff.id ? tariff : t));
-                  persistMirror({ tariffs: next });
-                  return next;
-                });
-              }}
-              onTariffCreated={(tariff) => {
-                setTariffs((prev) => {
-                  const next = [tariff, ...prev];
-                  persistMirror({ tariffs: next });
-                  return next;
-                });
-              }}
-              onTariffsReset={(list) => {
-                setTariffs(list);
-                persistMirror({ tariffs: list });
-              }}
-              onEnterpriseTelecomUpdated={(item) => {
-                setEnterpriseTelecom((prev) => {
-                  const next = prev.map((it) => (it.id === item.id ? item : it));
-                  persistMirror({ enterpriseTelecom: next });
-                  return next;
-                });
-              }}
-              onEnterpriseTelecomCreated={(item) => {
-                setEnterpriseTelecom((prev) => {
-                  const next = [item, ...prev];
-                  persistMirror({ enterpriseTelecom: next });
-                  return next;
-                });
-              }}
-              onEnterpriseTelecomReset={(list) => {
-                setEnterpriseTelecom(list);
-                persistMirror({ enterpriseTelecom: list });
-              }}
-              onStoreRestored={handleStoreRestored}
-              onNotify={notify}
-            />
-          )}
+          {route === 'partner' &&
+            (isStaff ? (
+              <PartnerBackofficeView
+                expedientes={expedientes}
+                tariffs={tariffs}
+                enterpriseTelecom={enterpriseTelecom}
+                settings={settings}
+                userRole={session!.user!.role}
+                persistenceMeta={session?.persistence}
+                onSettingsUpdated={(nextSettings) => setSettings(nextSettings)}
+                onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+                onExpedienteUpdated={(exp) =>
+                  setExpedientes((prev) => prev.map((e) => (e.id === exp.id ? exp : e)))
+                }
+                onExpedientesReplaced={(list) => setExpedientes(list)}
+                onExpedienteDeleted={(id) => setExpedientes((prev) => prev.filter((e) => e.id !== id))}
+                onTariffUpdated={(tariff) =>
+                  setTariffs((prev) => prev.map((t) => (t.id === tariff.id ? tariff : t)))
+                }
+                onTariffCreated={(tariff) => setTariffs((prev) => [tariff, ...prev])}
+                onTariffsReset={(list) => setTariffs(list)}
+                onEnterpriseTelecomUpdated={(item) =>
+                  setEnterpriseTelecom((prev) => prev.map((it) => (it.id === item.id ? item : it)))
+                }
+                onEnterpriseTelecomCreated={(item) => setEnterpriseTelecom((prev) => [item, ...prev])}
+                onEnterpriseTelecomReset={(list) => setEnterpriseTelecom(list)}
+                onStoreRestored={handleStoreRestored}
+                onNotify={notify}
+              />
+            ) : (
+              <PrivateAccessGate
+                title="Panel Backoffice Partner y Administración"
+                description="El acceso a expedientes de clientes, comisiones internas, conciliación de liquidaciones, catálogo privado y restauración de copias requiere autenticación verificada en servidor."
+                requiredRoles={['partner', 'admin']}
+                session={session}
+                onAuthenticated={handleAuthenticated}
+              />
+            ))}
         </Suspense>
       </main>
 
@@ -581,7 +471,6 @@ export const App: React.FC = () => {
         }}
         onOpenLegal={(doc) => setLegalDoc(doc)}
         onOpenPartnerAccess={() => {
-          setPartnerMode(true);
           setRoute('partner');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -619,7 +508,7 @@ export const App: React.FC = () => {
           }}
         >
           <span className="text-secondary" style={{ flex: 1, minWidth: 220 }}>
-            Usamos únicamente almacenamiento técnico esencial (sin cookies publicitarias invasivas).{' '}
+            Usamos únicamente almacenamiento técnico esencial (sin cookies publicitarias ni copia local de datos personales).{' '}
             <button
               type="button"
               onClick={() => setLegalDoc('cookies')}

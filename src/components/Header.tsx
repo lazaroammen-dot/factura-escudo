@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Menu, MessageCircle, X } from 'lucide-react';
+import { LogOut, Menu, MessageCircle, QrCode, X } from 'lucide-react';
 import { BRAND_CONFIG, buildWhatsAppLink } from '../config/brand';
+import { AuthUser } from '../types/domain';
 
 export type ActiveRoute =
   | 'inicio'
@@ -17,6 +18,8 @@ interface HeaderProps {
   onNavigate: (route: ActiveRoute) => void;
   whatsappNumber: string;
   showPartnerTab: boolean;
+  authUser?: AuthUser | null;
+  onLogout?: () => void;
 }
 
 const NAV_ITEMS: { id: ActiveRoute; label: string }[] = [
@@ -30,7 +33,14 @@ const NAV_ITEMS: { id: ActiveRoute; label: string }[] = [
   { id: 'partner', label: 'Partner' },
 ];
 
-export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsappNumber, showPartnerTab }) => {
+export const Header: React.FC<HeaderProps> = ({
+  activeRoute,
+  onNavigate,
+  whatsappNumber,
+  showPartnerTab,
+  authUser,
+  onLogout,
+}) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const visibleItems = showPartnerTab ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.id !== 'partner');
 
@@ -77,16 +87,40 @@ export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsap
         </nav>
 
         <div className="header-actions">
-          <a
-            id="header-whatsapp-cta"
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-emerald btn-sm btn-whatsapp-top"
-          >
-            <MessageCircle size={15} />
-            WhatsApp
-          </a>
+          {authUser && onLogout && (
+            <button
+              id="header-logout-btn"
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onLogout}
+              title={`Cerrar sesión (${authUser.email} · ${authUser.role})`}
+            >
+              <LogOut size={15} />
+              <span className="mono">{authUser.role}</span>
+            </button>
+          )}
+          {waHref ? (
+            <a
+              id="header-whatsapp-cta"
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-emerald btn-sm btn-whatsapp-top"
+            >
+              <MessageCircle size={15} />
+              WhatsApp
+            </a>
+          ) : (
+            <button
+              id="header-auditor-cta"
+              type="button"
+              className="btn btn-emerald btn-sm btn-whatsapp-top"
+              onClick={() => handleSelect('auditor')}
+            >
+              <QrCode size={15} />
+              Diagnosticar
+            </button>
+          )}
           <button
             id="mobile-menu-toggle"
             type="button"
@@ -112,16 +146,28 @@ export const Header: React.FC<HeaderProps> = ({ activeRoute, onNavigate, whatsap
             {item.label}
           </button>
         ))}
-        <a
-          href={waHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-emerald btn-sm"
-          style={{ marginTop: 8 }}
-        >
-          <MessageCircle size={15} />
-          Enviar factura por WhatsApp
-        </a>
+        {waHref ? (
+          <a
+            href={waHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-emerald btn-sm"
+            style={{ marginTop: 8 }}
+          >
+            <MessageCircle size={15} />
+            Enviar factura por WhatsApp
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-emerald btn-sm"
+            style={{ marginTop: 8 }}
+            onClick={() => handleSelect('auditor')}
+          >
+            <QrCode size={15} />
+            Auditar mi factura
+          </button>
+        )}
       </div>
     </header>
   );

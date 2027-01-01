@@ -14,6 +14,7 @@ interface CollaboratorsViewProps {
   collaborators: Collaborator[];
   expedientes: Expediente[];
   partnerSplitPercent: number;
+  canManageCollaborators?: boolean;
   onAdded: (col: Collaborator) => void;
   onDeleted: (id: string) => void;
   onSimulateRef: (code: string) => void;
@@ -32,6 +33,7 @@ export const CollaboratorsView: React.FC<CollaboratorsViewProps> = ({
   collaborators,
   expedientes,
   partnerSplitPercent,
+  canManageCollaborators = false,
   onAdded,
   onDeleted,
   onSimulateRef,
@@ -168,146 +170,159 @@ export const CollaboratorsView: React.FC<CollaboratorsViewProps> = ({
           </div>
         </div>
 
-        {/* Alta rápida de colaborador */}
-        <form className="card stack-md" onSubmit={handleAdd}>
-          <h3>Dar de alta nuevo colaborador</h3>
-          <div className="field-grid">
+        {/* Alta rápida de colaborador (solo partner/admin autenticados) */}
+        {canManageCollaborators ? (
+          <form className="card stack-md" onSubmit={handleAdd}>
+            <h3>Dar de alta nuevo colaborador</h3>
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="col-new-name">Nombre o empresa *</label>
+                <input
+                  id="col-new-name"
+                  className="input"
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Ej. Fincas Sol SL"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="col-new-code">Código enlace (?ref=) *</label>
+                <input
+                  id="col-new-code"
+                  className="input mono"
+                  required
+                  value={newCode}
+                  onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '-'))}
+                  placeholder="FINCAS-SOL"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="col-new-cat">Tipo de prescriptor</label>
+                <select
+                  id="col-new-cat"
+                  className="select"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as CollaboratorCategory)}
+                >
+                  {(Object.keys(CAT_LABELS) as CollaboratorCategory[]).map((k) => (
+                    <option key={k} value={k}>{CAT_LABELS[k]}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="col-new-share">% sobre tu comisión neta</label>
+                <input
+                  id="col-new-share"
+                  type="number"
+                  min={5}
+                  max={70}
+                  className="input tabular"
+                  value={newShare}
+                  onChange={(e) => setNewShare(Number(e.target.value) || 20)}
+                />
+              </div>
+            </div>
             <div className="field">
-              <label htmlFor="col-new-name">Nombre o empresa *</label>
+              <label htmlFor="col-new-phone">Teléfono de contacto</label>
               <input
-                id="col-new-name"
+                id="col-new-phone"
                 className="input"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Ej. Fincas Sol SL"
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                placeholder="Ej. 611 222 333"
               />
             </div>
-            <div className="field">
-              <label htmlFor="col-new-code">Código enlace (?ref=) *</label>
-              <input
-                id="col-new-code"
-                className="input mono"
-                required
-                value={newCode}
-                onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '-'))}
-                placeholder="FINCAS-SOL"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="col-new-cat">Tipo de prescriptor</label>
-              <select
-                id="col-new-cat"
-                className="select"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as CollaboratorCategory)}
-              >
-                {(Object.keys(CAT_LABELS) as CollaboratorCategory[]).map((k) => (
-                  <option key={k} value={k}>{CAT_LABELS[k]}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="col-new-share">% sobre tu comisión neta</label>
-              <input
-                id="col-new-share"
-                type="number"
-                min={5}
-                max={70}
-                className="input tabular"
-                value={newShare}
-                onChange={(e) => setNewShare(Number(e.target.value) || 20)}
-              />
-            </div>
+            <button id="col-add-submit" type="submit" className="btn btn-primary">
+              <Plus size={16} />
+              Generar enlace de colaborador
+            </button>
+          </form>
+        ) : (
+          <div className="card-stone stack-sm" style={{ justifyContent: 'center' }}>
+            <h3>Gestión privada de red de colaboradores</h3>
+            <p className="text-secondary" style={{ fontSize: '0.88rem' }}>
+              El simulador económico es público, pero la consulta, alta, teléfonos y liquidaciones de prescriptores
+              están protegidos en servidor. Inicia sesión con rol <strong>partner</strong> o <strong>admin</strong> desde
+              el Panel Partner para gestionar colaboradores.
+            </p>
           </div>
-          <div className="field">
-            <label htmlFor="col-new-phone">Teléfono de contacto</label>
-            <input
-              id="col-new-phone"
-              className="input"
-              value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="Ej. 611 222 333"
-            />
-          </div>
-          <button id="col-add-submit" type="submit" className="btn btn-primary">
-            <Plus size={16} />
-            Generar enlace de colaborador
-          </button>
-        </form>
+        )}
       </div>
 
-      {/* Tabla de colaboradores activos */}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Colaborador</th>
-              <th>Categoría</th>
-              <th>Código</th>
-              <th>% Reparto</th>
-              <th>Expedientes</th>
-              <th>Comisión atribuida</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {collaborators.map((col) => {
-              const linked = expedientes.filter(
-                (e) => e.collaboratorCode?.toUpperCase() === col.code.toUpperCase()
-              );
-              const earnedEur = linked.reduce((s, e) => s + (e.collaboratorCommissionEur || 0), 0);
-              return (
-                <tr key={col.id}>
-                  <td>
-                    <div className="fw-bold">{col.name}</div>
-                    <div className="text-muted">{col.contactPhone}</div>
-                  </td>
-                  <td><span className="tag tag-neutral">{CAT_LABELS[col.category]}</span></td>
-                  <td><span className="mono fw-bold">{col.code}</span></td>
-                  <td className="tabular">{col.commissionSharePercent}%</td>
-                  <td className="tabular fw-bold">{linked.length}</td>
-                  <td className="tabular text-emerald fw-bold">{earnedEur.toFixed(2)} €</td>
-                  <td>
-                    <div className="row-wrap" style={{ gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleCopyLink(col)}
-                      >
-                        {copiedId === col.id ? <Check size={14} /> : <Copy size={14} />}
-                        {copiedId === col.id ? 'Copiado' : 'Copiar URL'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onSimulateRef(col.code)}
-                        title="Activar este código en la sesión para probar atribución"
-                      >
-                        <ExternalLink size={14} />
-                        Probar ref
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        aria-label={`Eliminar ${col.code}`}
-                        onClick={() => {
-                          void api.deleteCollaborator(col.id).then(() => {
-                            onDeleted(col.id);
-                            onNotify(`Colaborador ${col.code} eliminado.`);
-                          });
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {/* Tabla de colaboradores activos (solo personal autenticado) */}
+      {canManageCollaborators && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Colaborador</th>
+                <th>Categoría</th>
+                <th>Código</th>
+                <th>% Reparto</th>
+                <th>Expedientes</th>
+                <th>Comisión atribuida</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collaborators.map((col) => {
+                const linked = expedientes.filter(
+                  (e) => e.collaboratorCode?.toUpperCase() === col.code.toUpperCase()
+                );
+                const earnedEur = linked.reduce((s, e) => s + (e.collaboratorCommissionEur || 0), 0);
+                return (
+                  <tr key={col.id}>
+                    <td>
+                      <div className="fw-bold">{col.name}</div>
+                      <div className="text-muted">{col.contactPhone}</div>
+                    </td>
+                    <td><span className="tag tag-neutral">{CAT_LABELS[col.category]}</span></td>
+                    <td><span className="mono fw-bold">{col.code}</span></td>
+                    <td className="tabular">{col.commissionSharePercent}%</td>
+                    <td className="tabular fw-bold">{linked.length}</td>
+                    <td className="tabular text-emerald fw-bold">{earnedEur.toFixed(2)} €</td>
+                    <td>
+                      <div className="row-wrap" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleCopyLink(col)}
+                        >
+                          {copiedId === col.id ? <Check size={14} /> : <Copy size={14} />}
+                          {copiedId === col.id ? 'Copiado' : 'Copiar URL'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onSimulateRef(col.code)}
+                          title="Activar este código en la sesión para probar atribución"
+                        >
+                          <ExternalLink size={14} />
+                          Probar ref
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          aria-label={`Eliminar ${col.code}`}
+                          onClick={() => {
+                            void api.deleteCollaborator(col.id).then(() => {
+                              onDeleted(col.id);
+                              onNotify(`Colaborador ${col.code} eliminado.`);
+                            });
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

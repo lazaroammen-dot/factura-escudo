@@ -42,6 +42,7 @@ interface AuditorViewProps {
   partnerSplitPercent: number;
   whatsappNumber: string;
   activeRefCode?: string | null;
+  isAuthenticated?: boolean;
   initialSampleId?: string | null;
   initialStudyInput?: AuditInput | null;
   onConsumeInitialSample: () => void;
@@ -58,6 +59,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   partnerSplitPercent,
   whatsappNumber,
   activeRefCode,
+  isAuthenticated = false,
   initialSampleId,
   initialStudyInput,
   onConsumeInitialSample,
@@ -76,14 +78,16 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   const [showProposalPreview, setShowProposalPreview] = useState(false);
   const [showLiveEditor, setShowLiveEditor] = useState(false);
   const [draftInput, setDraftInput] = useState<AuditInput | null>(null);
+  const [showShareConfirm, setShowShareConfirm] = useState(false);
+  const [maskShareCp, setMaskShareCp] = useState(true);
 
-  // Campos de cierre (solo tras ver el diagnóstico Zero-Gate)
+  // Campos de cierre (consentimientos SIEMPRE desmarcados por defecto)
   const [clientName, setClientName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [siteNameB2B, setSiteNameB2B] = useState('Sede Principal');
-  const [rgpdAudit, setRgpdAudit] = useState(true);
-  const [rgpdGuardian, setRgpdGuardian] = useState(true);
+  const [rgpdAudit, setRgpdAudit] = useState(false);
+  const [rgpdGuardian, setRgpdGuardian] = useState(false);
   const [rgpdComms, setRgpdComms] = useState(false);
   const [savingExp, setSavingExp] = useState(false);
 
@@ -93,6 +97,9 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
     setResult(audit);
     setSelectedRec(audit.recommendations[0] || null);
     setDraftInput({ ...input });
+    if (audit.honestAdvice === 'REQUIERE_CONFIRMACION_DATOS') {
+      setShowLiveEditor(true);
+    }
   };
 
   useEffect(() => {
@@ -127,10 +134,10 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           return;
         }
         runAnalysis(parsedCsv);
-        onNotify(`Curva horaria procesada localmente (${parsedCsv.hourlyRecordsCount || 0} lecturas).`);
+        onNotify(`Curva horaria procesada localmente (${parsedCsv.hourlyRecordsCount || 0} lecturas). Confirma potencia, CP e importe real.`);
         return;
       }
-      // 1) Si es imagen, primero intentamos decodificar QR CNMC localmente (0 coste, precisión exacta)
+      // 1) Si es imagen, SOLO decodificamos QR CNMC localmente (sin OCR sintético)
       if (file.type.startsWith('image/')) {
         const qrText = await decodeQrFromImageFile(file);
         if (qrText) {
@@ -141,13 +148,23 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             return;
           }
         }
+        setErrorMsg(
+          'No se detectó un código QR oficial de la CNMC en la imagen. No disponemos de OCR automático fiable para fotos sin QR: sube el PDF digital original de tu factura, pega la URL del QR o introduce los datos manualmente.'
+        );
+        return;
       }
-      // 2) Fallback: enviar al analizador de texto PDF del servidor
+      // 2) PDF digital: enviar al extractor stateless del servidor (sin guardar el archivo)
       const res = await api.parsePdfInvoice(file);
       runAnalysis(res.input);
-      onNotify(`Factura «${file.name}» analizada correctamente.`);
+      if (res.isScannedPdf) {
+        onNotify('PDF escaneado sin texto seleccionable: completa los datos en el editor antes de comparar.');
+      } else if (res.input.requiresUserConfirmation) {
+        onNotify(`PDF «${file.name}» leído parcialmente: confirma los campos pendientes en el editor.`);
+      } else {
+        onNotify(`Factura «${file.name}» extraída correctamente.`);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No pudimos leer el archivo. Prueba pegando el QR o un caso ejemplo.');
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos leer el archivo. Sube el PDF digital original o pega el QR CNMC.');
     } finally {
       setBusy(false);
     }
@@ -156,15 +173,19 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   const handleQrParse = (raw: string) => {
     const parsed = parseCnmcQrUrl(raw);
     if (!parsed) {
-      setErrorMsg('Ese enlace no parece contener parámetros de un QR oficial CNMC (cups, pP1, cfP1...). Prueba con el ejemplo.');
+      setErrorMsg('URL no válida. Debe ser un código QR oficial HTTPS de la CNMC (*.cnmc.gob.es) con parámetros eléctricos válidos.');
       return;
     }
     runAnalysis(parsed);
-    onNotify('Datos del código QR CNMC extraídos con precisión exacta.');
+    onNotify('Datos del código QR CNMC extraídos con validación estricta.');
   };
 
   const handleSendToB2B = async () => {
     if (!result) return;
+    if (!isAuthenticated) {
+      setErrorMsg('El módulo de Pre-Contabilización B2B requiere sesión autenticada. Inicia sesión en la pestaña Empresas.');
+      return;
+    }
     const isGas = result.input.supplyType === 'gas';
     const isTel = result.input.supplyType === 'teleco';
     const taxRate = isTel
@@ -176,14 +197,20 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           : result.taxInfo.electricityTaxRate;
 
     const total = result.input.currentTotalEurPeriod;
+    if (!Number.isFinite(total) || total === 0) {
+      setErrorMsg('Confirma un importe total válido antes de enviar el borrador a Pre-Contabilización B2B.');
+      return;
+    }
     const baseAndIee = total / (1 + taxRate);
-    const iee = !isGas && !isTel ? baseAndIee * (result.taxInfo.ieeRate / (1 + result.taxInfo.ieeRate)) : 0;
-    const base = baseAndIee - iee;
-    const taxAmount = total - baseAndIee;
+    const iee = !isGas && !isTel ? Number((baseAndIee * (result.taxInfo.ieeRate / (1 + result.taxInfo.ieeRate))).toFixed(2)) : 0;
+    const base = Number((baseAndIee - iee).toFixed(2));
+    const taxAmount = Number((total - base - iee).toFixed(2));
 
     try {
       const created = await api.createB2BInvoice({
-        period: new Date().toISOString().slice(0, 7),
+        period: (result.input.invoiceDate || new Date().toISOString().slice(0, 10)).slice(0, 7),
+        invoiceNumber: result.input.invoiceNumber,
+        invoiceDate: result.input.invoiceDate,
         siteName: siteNameB2B || 'Sede Principal',
         supplyType: isGas ? 'gas' : isTel ? 'teleco' : 'luz',
         pgcAccount: isGas ? '628.1' : isTel ? '629.4' : '628.0',
@@ -197,93 +224,131 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
         postalCode: result.taxInfo.postalCode,
         taxName: result.taxInfo.taxName,
         taxRatePercent: Math.round(taxRate * 100),
-        baseImponible: Number(base.toFixed(2)),
-        ieeOrSpecialTax: Number(iee.toFixed(2)),
-        taxAmount: Number(taxAmount.toFixed(2)),
+        deductibleVatPercent: 100,
+        isCreditNote: Boolean(result.input.isCreditNote) || total < 0,
+        baseImponible: base,
+        ieeOrSpecialTax: iee,
+        taxAmount,
         totalEur: Number(total.toFixed(2)),
-        consumptionSummary: isTel
-          ? `${result.input.currentFiberMbps || 600} Mb · ${result.input.currentMobileLines || 1} línea(s)`
-          : isGas
-            ? `${result.input.gasKwhPeriod || 600} kWh · ${result.input.gasToll || 'RL.2'}`
-            : `${(result.input.kwhP1 || 0) + (result.input.kwhP2 || 0) + (result.input.kwhP3 || 0)} kWh · ${result.input.powerP1Kw || 4.6} kW`,
-        status: result.findings.some((f) => f.severity === 'critical') ? 'alerta_sobrecoste' : 'verificada',
+        consumptionSummary: 'Borrador volcado desde Auditor — revisar bases e impuestos exactos',
+        status: 'borrador',
       });
       onB2BInvoiceAdded(created);
-      onNotify('Factura añadida al Panel B2B Pre-Contabilizado.');
+      onNotify('Borrador añadido al Panel B2B Pre-Contabilizado para revisión humana.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error guardando en módulo contable');
+      setErrorMsg(err instanceof Error ? err.message : 'Error guardando borrador contable');
     }
   };
 
   const handleSaveExpediente = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!result || !selectedRec) return;
+    if (!result) return;
     if (!rgpdAudit) {
-      setErrorMsg('Debes aceptar el consentimiento básico de estudio precontractual.');
+      setErrorMsg('Debes marcar expresamente el consentimiento RGPD de estudio precontractual.');
       return;
     }
     if (!clientName.trim() || !contactPhone.trim()) {
-      setErrorMsg('Introduce al menos tu nombre y teléfono/WhatsApp para tramitar o guardar el expediente.');
+      setErrorMsg('Introduce tu nombre y teléfono/WhatsApp para enviar la solicitud.');
       return;
     }
     setSavingExp(true);
     setErrorMsg(null);
+    const idemKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
     try {
-      const created = await api.createExpediente({
-        clientName: clientName.trim(),
-        clientType: result.input.segment,
-        contactPhone: contactPhone.trim(),
-        contactEmail: contactEmail.trim() || undefined,
-        postalCode: result.taxInfo.postalCode,
-        supplyType: result.input.supplyType,
-        cupsOrLine: result.input.cups || 'Pendiente',
-        currentProvider: result.input.provider,
-        targetProvider: selectedRec.provider,
-        targetTariffName: selectedRec.name,
-        estimatedAnnualSavingEur: Math.max(0, selectedRec.estimatedAnnualSavingEur),
-        status: 'lead',
-        grossCommissionEur: selectedRec.estimatedChannelCommissionEur,
-        partnerSplitPercent,
-        clawbackMonths: selectedRec.clawbackMonths,
-        rgpdAuditConsent: rgpdAudit,
-        rgpdGuardianConsent: rgpdGuardian,
-        rgpdCommsConsent: rgpdComms,
-        sourceChannel: 'web_auditor',
-        collaboratorCode: activeRefCode || undefined,
-        notes: result.vampireAnnualCostEur > 0
-          ? `Revisar cancelación de servicio vampiro (${result.vampireAnnualCostEur.toFixed(0)} €/año).`
-          : `Auditoría ${result.id} (${result.input.source}).`,
-      });
-      onExpedienteCreated(created);
-      onNotify(`Expediente ${created.id} creado y listo en el Panel Partner.`);
+      if (isAuthenticated) {
+        const created = await api.createExpediente(
+          {
+            clientName: clientName.trim(),
+            clientType: result.input.segment,
+            contactPhone: contactPhone.trim(),
+            contactEmail: contactEmail.trim() || undefined,
+            postalCode: result.taxInfo.postalCode,
+            supplyType: result.input.supplyType,
+            cupsOrLine: result.input.cups || 'Pendiente',
+            currentProvider: result.input.provider,
+            targetProvider: selectedRec?.provider || 'Pendiente de cotización',
+            targetTariffName: selectedRec?.name || 'Estudio técnico solicitado',
+            estimatedAnnualSavingEur:
+              result.honestAdvice === 'CAMBIAR' && selectedRec
+                ? Math.max(0, selectedRec.estimatedAnnualSavingEur)
+                : 0,
+            status: 'lead',
+            grossCommissionEur: selectedRec?.estimatedChannelCommissionEur ?? 0,
+            partnerSplitPercent,
+            clawbackMonths: selectedRec?.clawbackMonths ?? 0,
+            rgpdAuditConsent: rgpdAudit,
+            rgpdGuardianConsent: rgpdGuardian,
+            rgpdCommsConsent: rgpdComms,
+            consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+            sourceChannel: 'web_auditor',
+            collaboratorCode: activeRefCode || undefined,
+            notes: `Auditoría ${result.id} (${result.input.source}).`,
+          },
+          idemKey
+        );
+        onExpedienteCreated(created);
+        onNotify(`Expediente ${created.id} registrado.`);
+      } else {
+        const receipt = await api.createPublicLead(
+          {
+            clientName: clientName.trim(),
+            clientType: result.input.segment,
+            contactPhone: contactPhone.trim(),
+            contactEmail: contactEmail.trim() || undefined,
+            postalCode: result.taxInfo.postalCode,
+            supplyType: result.input.supplyType,
+            cupsOrLine: result.input.cups || 'Pendiente',
+            currentProvider: result.input.provider,
+            targetProvider: selectedRec?.provider || 'Pendiente de cotización',
+            targetTariffName: selectedRec?.name || 'Estudio técnico solicitado',
+            rgpdAuditConsent: rgpdAudit,
+            rgpdGuardianConsent: rgpdGuardian,
+            rgpdCommsConsent: rgpdComms,
+            consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+            sourceChannel: 'web_auditor',
+            collaboratorCode: activeRefCode || undefined,
+            notes: `Auditoría ${result.id} (${result.input.source}).`,
+          },
+          idemKey
+        );
+        onNotify(`Solicitud registrada (${receipt.leadId}). Consentimiento archivado.`);
+      }
       setClientName('');
       setContactPhone('');
       setContactEmail('');
+      setRgpdAudit(false);
+      setRgpdGuardian(false);
+      setRgpdComms(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar el expediente');
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar la solicitud');
     } finally {
       setSavingExp(false);
     }
   };
 
   const whatsappAuditText = result
-    ? `Hola ${BRAND_CONFIG.name}, he auditado mi factura (${result.input.supplyType}, CP ${result.taxInfo.postalCode}, CUPS ${result.input.cups || 's/d'}). Gasto anual est.: ${result.normalizedAnnualCurrentEur.toFixed(0)} €. Mejor opción: ${selectedRec?.provider || 'n/d'} (${selectedRec?.estimatedAnnualSavingEur.toFixed(0) || 0} €/año ahorro). ¿Lo revisamos?`
+    ? `Hola ${BRAND_CONFIG.name}, he auditado mi factura (${result.input.supplyType}, CP ${result.taxInfo.postalCode}). Gasto anual est.: ${result.normalizedAnnualCurrentEur.toFixed(0)} €. ¿Podemos revisarla?`
     : '';
+  const waAuditHref = buildWhatsAppLink(whatsappAuditText, whatsappNumber);
 
   return (
     <div className="container section">
       <div className="section-header no-print">
         <div>
-          <span className="section-eyebrow">Auditoría Zero-Gate</span>
-          <h1>Diagnóstico forense de tu factura sin registro previo</h1>
+          <span className="section-eyebrow">Auditoría Zero-Gate · Transparencia de Extracción</span>
+          <h1>Diagnóstico de tu factura sin registro previo</h1>
           <p className="section-lead">
-            Sube tu PDF o foto, escanea el código QR oficial de la CNMC (facturas 2.0TD) o carga uno de los 4 casos
-            reales para comprobar cómo detectamos sobrecostes, servicios «vampiro», energía reactiva y Bono Social.
+            Escanea el código QR oficial CNMC o una curva CSV Datadis (procesamiento 100% local en tu navegador),
+            o sube tu PDF digital original. Si algún campo indispensable falta, te pedimos confirmarlo sin inventar ahorros.
           </p>
         </div>
       </div>
 
-      {/* ENTRADA: SUBIDA + QR + 4 CASOS DE PRUEBA */}
+      {/* ENTRADA: SUBIDA + QR + CASOS DE PRUEBA */}
       <div className="grid-2 no-print" style={{ marginBottom: 26 }}>
         <div className="card stack-md">
           <div
@@ -314,10 +379,11 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               }}
             />
             <FileUp size={32} className="text-emerald" style={{ marginBottom: 10 }} />
-            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF, foto o CSV Datadis)'}</h3>
+            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF digital, foto con QR CNMC o CSV Datadis)'}</h3>
             <p className="text-muted" style={{ marginTop: 6 }}>
-              Lee PDF, QR oficial CNMC o curvas horarias CSV de distribuidora (Datadis, e-distribución, i-DE) en tu
-              navegador. No almacenamos DNI ni IBAN.
+              <strong>Privacidad previa a la carga:</strong> QR CNMC y CSV Datadis se procesan localmente en tu navegador.
+              Los PDFs digitales se analizan temporalmente en memoria del servidor (máx. 5 MB) y se descartan al instante
+              sin guardarse en disco. No disponemos de OCR automático para imágenes sin QR.
             </p>
           </div>
 
@@ -452,17 +518,10 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                 id="aud-share-study-link"
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  const encoded = encodeStudyParam(result.input);
-                  const url = `${window.location.origin}/?estudio=${encoded}`;
-                  if (navigator.clipboard?.writeText) {
-                    void navigator.clipboard.writeText(url);
-                  }
-                  onNotify('Enlace técnico del estudio copiado (sin CUPS ni datos personales).');
-                }}
+                onClick={() => setShowShareConfirm((prev) => !prev)}
               >
                 <Link2 size={15} />
-                Copiar enlace estudio
+                Compartir enlace estudio
               </button>
               <button
                 id="aud-toggle-proposal-preview"
@@ -485,6 +544,47 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             </div>
           </div>
 
+          {showShareConfirm && (
+            <div className="card-stone stack-sm no-print" role="region" aria-label="Confirmación de privacidad del enlace">
+              <div className="fw-bold">Aviso antes de copiar el enlace del estudio (?estudio=)</div>
+              <p className="text-secondary" style={{ fontSize: '0.84rem', margin: 0 }}>
+                El enlace utiliza codificación <strong>Base64URL (no cifrada)</strong>. No incluye CUPS, nombre ni teléfono,
+                pero la combinación de código postal, consumo e importe puede resultar identificable para quien reciba la URL.
+              </p>
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <label className="checkbox-line" style={{ fontSize: '0.84rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={maskShareCp}
+                    onChange={(e) => setMaskShareCp(e.target.checked)}
+                  />
+                  <span>Generalizar código postal a nivel provincial ({result.taxInfo.postalCode.slice(0, 2)}001) para mayor privacidad</span>
+                </label>
+                <div className="row-wrap" style={{ gap: 8 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowShareConfirm(false)}>
+                    Cancelar
+                  </button>
+                  <button
+                    id="aud-share-confirm-copy"
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const encoded = encodeStudyParam(result.input, { maskPostalCode: maskShareCp });
+                      const url = `${window.location.origin}/?estudio=${encoded}`;
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(url);
+                      }
+                      setShowShareConfirm(false);
+                      onNotify('Enlace del estudio copiado (Base64URL no cifrado, sin CUPS ni datos de contacto).');
+                    }}
+                  >
+                    Entendido, copiar enlace
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {showLiveEditor && draftInput && (
             <form
               className="card stack-md no-print"
@@ -493,9 +593,13 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                 runAnalysis({
                   ...draftInput,
                   source: draftInput.source === 'datadis_csv' ? 'datadis_csv' : 'manual',
+                  requiresUserConfirmation: false,
+                  missingRequiredFields: [],
+                  isCreditNote: draftInput.currentTotalEurPeriod < 0,
+                  extractionWarnings: [],
                 });
                 setShowLiveEditor(false);
-                onNotify('Estudio recalculado con los parámetros actualizados.');
+                onNotify('Datos confirmados y estudio recalculado.');
               }}
             >
               <div className="row-between">
@@ -1182,9 +1286,13 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                 <h2 style={{ fontSize: '1.25rem' }}>
                   {result.honestAdvice === 'NO_CAMBIAR_BONO_SOCIAL'
                     ? 'Escudo Bono Social: nuestra recomendación es NO cambiar'
-                    : result.honestAdvice === 'NO_CAMBIAR_YA_OPTIMO'
-                      ? 'Ya tienes una tarifa muy competitiva: NO te recomendamos cambiar'
-                      : `Ahorro potencial detectado: hasta ${result.bestAnnualSavingEur.toFixed(0)} €/año`}
+                    : result.honestAdvice === 'REQUIERE_CONFIRMACION_DATOS'
+                      ? 'Faltan datos obligatorios por confirmar antes de calcular ahorro'
+                      : result.honestAdvice === 'REQUIERE_REVISION_TECNICA'
+                        ? 'Requiere revisión técnica personalizada (sin ahorro automático)'
+                        : result.honestAdvice === 'NO_CAMBIAR_YA_OPTIMO'
+                          ? 'Sin cambio recomendado en este momento'
+                          : `Ahorro potencial estimado: hasta ${result.bestAnnualSavingEur.toFixed(0)} €/año`}
                 </h2>
               </div>
               <p className="text-secondary">{result.honestReason}</p>
@@ -1476,9 +1584,9 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                 </label>
               </div>
 
-              <button id="aud-save-expediente" type="submit" className="btn btn-primary" disabled={savingExp}>
+              <button id="aud-save-expediente" type="submit" className="btn btn-primary" disabled={savingExp || !rgpdAudit}>
                 <CheckCircle2 size={17} />
-                {savingExp ? 'Registrando...' : 'Registrar expediente en Panel Partner'}
+                {savingExp ? 'Registrando...' : 'Enviar solicitud con consentimiento RGPD'}
               </button>
             </form>
 
@@ -1486,18 +1594,22 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               <div className="stack-md">
                 <h3>¿Prefieres resolverlo por chat o contabilidad?</h3>
                 <p className="text-secondary">
-                  Te preparamos el resumen listo para enviar por WhatsApp a nuestro equipo sin volver a explicar nada.
+                  {waAuditHref
+                    ? 'Te preparamos el resumen listo para enviar por WhatsApp a nuestro equipo sin volver a explicar nada.'
+                    : 'El canal directo de WhatsApp se habilitará una vez aprobado el número comercial definitivo por el titular.'}
                 </p>
-                <a
-                  id="aud-whatsapp-send"
-                  href={buildWhatsAppLink(whatsappAuditText, whatsappNumber)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-emerald"
-                >
-                  <MessageCircle size={18} />
-                  Enviar diagnóstico por WhatsApp
-                </a>
+                {waAuditHref && (
+                  <a
+                    id="aud-whatsapp-send"
+                    href={waAuditHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-emerald"
+                  >
+                    <MessageCircle size={18} />
+                    Enviar diagnóstico por WhatsApp
+                  </a>
+                )}
               </div>
 
               <div style={{ paddingTop: 18, borderTop: '1px solid var(--border-subtle)' }} className="stack-sm">

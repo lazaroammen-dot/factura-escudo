@@ -2,6 +2,10 @@ node_modules/
 dist/
 .env
 .env.*
-data/store.tmp.json
+/data/
+/.runtime-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.log
 .DS_Store
