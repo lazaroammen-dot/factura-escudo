@@ -52,7 +52,7 @@ export const Footer: React.FC<FooterProps> = ({
               </li>
               <li>
                 <button type="button" onClick={() => onNavigate('calculadoras')}>
-                  Calculadoras (Potencia, Bono, Permanencia)
+                  Calculadoras (Potencia, Solar BV, Bono, Permanencia)
                 </button>
               </li>
               <li>

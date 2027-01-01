@@ -20,6 +20,7 @@ import {
 import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
 import {
   AnyTariff,
+  ComparatorPreset,
   ElectricityTariff,
   Expediente,
   GasTariff,
@@ -31,6 +32,7 @@ interface ComparatorViewProps {
   partnerSplitPercent: number;
   activeRefCode?: string | null;
   initialPowerKw?: number | null;
+  initialPreset?: ComparatorPreset | null;
   onExpedienteCreated: (exp: Expediente) => void;
   onNotify: (msg: string) => void;
 }
@@ -42,18 +44,19 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   partnerSplitPercent,
   activeRefCode,
   initialPowerKw,
+  initialPreset,
   onExpedienteCreated,
   onNotify,
 }) => {
   const [tab, setTab] = useState<CompTab>('luz_20td');
-  const [postalCode, setPostalCode] = useState('28010');
+  const [postalCode, setPostalCode] = useState(initialPreset?.postalCode || '28010');
   const [showCriteria, setShowCriteria] = useState(false);
 
   // Luz / Solar
   const [kwhMonth, setKwhMonth] = useState(290);
-  const [powerKw, setPowerKw] = useState(initialPowerKw || 4.6);
-  const [hasSolar, setHasSolar] = useState(false);
-  const [surplusKwhMonth, setSurplusKwhMonth] = useState(140);
+  const [powerKw, setPowerKw] = useState(initialPreset?.powerKw || initialPowerKw || 4.6);
+  const [hasSolar, setHasSolar] = useState(Boolean(initialPreset?.hasSolar));
+  const [surplusKwhMonth, setSurplusKwhMonth] = useState(initialPreset?.surplusKwhMonth || 140);
 
   // Gas
   const [gasKwhMonth, setGasKwhMonth] = useState(650);

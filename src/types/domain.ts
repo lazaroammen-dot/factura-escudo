@@ -93,8 +93,9 @@ export interface TelecomTariff {
 export type AnyTariff = ElectricityTariff | GasTariff | TelecomTariff;
 
 export interface AuditInput {
-  source: 'qr_cnmc' | 'pdf_upload' | 'image_ocr' | 'sample' | 'manual';
+  source: 'qr_cnmc' | 'pdf_upload' | 'image_ocr' | 'datadis_csv' | 'shared_link' | 'sample' | 'manual';
   fileName?: string;
+  hourlyRecordsCount?: number;
   segment: AudienceMode;
   supplyType: 'luz_20td' | 'luz_30td' | 'gas' | 'teleco';
   provider: string;
@@ -353,4 +354,11 @@ export interface ComboComparisonResult {
   };
   winner: 'convergente' | 'libre';
   annualDifferenceEur: number;
+}
+
+export interface ComparatorPreset {
+  powerKw?: number;
+  hasSolar?: boolean;
+  surplusKwhMonth?: number;
+  postalCode?: string;
 }

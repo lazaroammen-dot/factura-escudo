@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Tag, X } from 'lucide-react';
 import { Footer } from './components/Footer';
 import { ActiveRoute, Header } from './components/Header';
@@ -11,15 +11,69 @@ import {
   INITIAL_EXPEDIENTES,
 } from './data/spanishMarketSeed';
 import { api } from './lib/api';
+import { decodeStudyParam } from './lib/shareableStudy';
 import {
   AnyTariff,
+  AuditInput,
   B2BInvoiceRecord,
   Collaborator,
+  ComparatorPreset,
   Expediente,
   PartnerSettings,
   PvpcTodayData,
   StoreData,
 } from './types/domain';
+
+const STORE_MIRROR_KEY = 'fe_store_mirror_v1';
+
+interface StoreMirror {
+  updatedAt: string;
+  hasCustomChanges: boolean;
+  store: StoreData;
+}
+
+function readStoreMirror(): StoreMirror | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORE_MIRROR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoreMirror;
+    return parsed?.store ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoreMirror(store: StoreData): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: StoreMirror = {
+      updatedAt: new Date().toISOString(),
+      hasCustomChanges: true,
+      store,
+    };
+    window.localStorage.setItem(STORE_MIRROR_KEY, JSON.stringify(payload));
+  } catch {
+    // Almacenamiento local no disponible o lleno
+  }
+}
+
+function looksLikeFreshServerSeed(
+  expedientes: Expediente[],
+  b2bInvoices: B2BInvoiceRecord[],
+  collaborators: Collaborator[]
+): boolean {
+  const defaultExpIds = new Set(['EXP-2026-014', 'EXP-2026-015', 'EXP-2026-016']);
+  const expIsDefault =
+    expedientes.length === 3 &&
+    expedientes.every((e) => defaultExpIds.has(e.id)) &&
+    expedientes.find((e) => e.id === 'EXP-2026-014')?.status === 'activo' &&
+    expedientes.find((e) => e.id === 'EXP-2026-015')?.status === 'liquidado' &&
+    expedientes.find((e) => e.id === 'EXP-2026-016')?.status === 'tramitacion';
+  const b2bIsDefault = b2bInvoices.length === 4 && b2bInvoices.every((b) => /^B2B-10[1-4]$/.test(b.id));
+  const colIsDefault = collaborators.length === 3 && collaborators.every((c) => /^COL-00[1-3]$/.test(c.id));
+  return expIsDefault && b2bIsDefault && colIsDefault;
+}
 
 const AuditorView = React.lazy(() =>
   import('./components/AuditorView').then((m) => ({ default: m.AuditorView }))
@@ -45,11 +99,11 @@ const PartnerBackofficeView = React.lazy(() =>
 
 const ROUTE_TITLES: Record<ActiveRoute, string> = {
   inicio: `${BRAND_CONFIG.name} — Comparador, Auditoría y Contabilización de Energía y Telefonía en España`,
-  auditor: `Auditor Forense de Facturas (QR CNMC y PDF) | ${BRAND_CONFIG.name}`,
+  auditor: `Auditor Forense de Facturas (QR CNMC, PDF y CSV Datadis) | ${BRAND_CONFIG.name}`,
   comparador: `Comparador de Luz, Gas y Fibra Real 12 Meses | ${BRAND_CONFIG.name}`,
-  calculadoras: `Calculadoras de Potencia, Bono Social y Permanencia | ${BRAND_CONFIG.name}`,
+  calculadoras: `Calculadoras de Potencia, Solar BV, Bono Social y Permanencia | ${BRAND_CONFIG.name}`,
   guias: `Guías de Compañías, Derechos de Alta BOE y Preguntas Frecuentes | ${BRAND_CONFIG.name}`,
-  b2b: `Pre-Contabilización B2B de Suministros (PGC 628/629) | ${BRAND_CONFIG.name}`,
+  b2b: `Pre-Contabilización B2B y Libro Diario PGC (628/629) | ${BRAND_CONFIG.name}`,
   colaboradores: `Programa de Colaboradores y Prescriptores (?ref=) | ${BRAND_CONFIG.name}`,
   partner: `Panel Backoffice Partner y Conciliación | ${BRAND_CONFIG.name}`,
 };
@@ -70,11 +124,21 @@ function detectInitialPartnerMode(): boolean {
   return params.get('modo') === 'partner' || params.get('view') === 'partner';
 }
 
+function detectInitialStudy(): AuditInput | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('estudio');
+  return raw ? decodeStudyParam(raw) : null;
+}
+
 export const App: React.FC = () => {
+  const [initialStudy] = useState<AuditInput | null>(() => detectInitialStudy());
   const [partnerMode, setPartnerMode] = useState<boolean>(() => detectInitialPartnerMode());
-  const [route, setRoute] = useState<ActiveRoute>(() =>
-    detectInitialPartnerMode() ? 'partner' : 'inicio'
-  );
+  const [route, setRoute] = useState<ActiveRoute>(() => {
+    if (detectInitialPartnerMode()) return 'partner';
+    if (initialStudy) return 'auditor';
+    return 'inicio';
+  });
   const [tariffs, setTariffs] = useState<AnyTariff[]>(ALL_INITIAL_TARIFFS);
   const [expedientes, setExpedientes] = useState<Expediente[]>(INITIAL_EXPEDIENTES);
   const [b2bInvoices, setB2BInvoices] = useState<B2BInvoiceRecord[]>(INITIAL_B2B_INVOICES);
@@ -82,7 +146,8 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<PartnerSettings>(DEFAULT_SETTINGS);
   const [pvpc, setPvpc] = useState<PvpcTodayData | null>(null);
   const [pendingSampleId, setPendingSampleId] = useState<string | null>(null);
-  const [comparatorPowerPreset, setComparatorPowerPreset] = useState<number | null>(null);
+  const [pendingStudyInput, setPendingStudyInput] = useState<AuditInput | null>(initialStudy);
+  const [comparatorPreset, setComparatorPreset] = useState<ComparatorPreset | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [cookiesAccepted, setCookiesAccepted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -99,6 +164,30 @@ export const App: React.FC = () => {
     return ref ? ref.trim().toUpperCase().slice(0, 28) : null;
   });
   const [toast, setToast] = useState<string | null>(null);
+
+  const storeRef = useRef<StoreData>({
+    tariffs,
+    expedientes,
+    b2bInvoices,
+    collaborators,
+    partnerSettings: settings,
+  });
+
+  useEffect(() => {
+    storeRef.current = {
+      tariffs,
+      expedientes,
+      b2bInvoices,
+      collaborators,
+      partnerSettings: settings,
+    };
+  }, [tariffs, expedientes, b2bInvoices, collaborators, settings]);
+
+  const persistMirror = (override?: Partial<StoreData>) => {
+    const next: StoreData = { ...storeRef.current, ...(override || {}) };
+    storeRef.current = next;
+    writeStoreMirror(next);
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -122,12 +211,36 @@ export const App: React.FC = () => {
       api.getCollaborators(),
     ]).then(([tRes, eRes, bRes, sRes, pRes, cRes]) => {
       if (!active) return;
-      if (tRes.status === 'fulfilled' && tRes.value.length > 0) setTariffs(tRes.value);
-      if (eRes.status === 'fulfilled') setExpedientes(eRes.value);
-      if (bRes.status === 'fulfilled') setB2BInvoices(bRes.value);
-      if (sRes.status === 'fulfilled') setSettings(sRes.value);
       if (pRes.status === 'fulfilled') setPvpc(pRes.value);
-      if (cRes.status === 'fulfilled') setCollaborators(cRes.value);
+
+      const srvTariffs = tRes.status === 'fulfilled' && tRes.value.length > 0 ? tRes.value : null;
+      const srvExp = eRes.status === 'fulfilled' ? eRes.value : null;
+      const srvB2b = bRes.status === 'fulfilled' ? bRes.value : null;
+      const srvSettings = sRes.status === 'fulfilled' ? sRes.value : null;
+      const srvCols = cRes.status === 'fulfilled' ? cRes.value : null;
+
+      const mirror = readStoreMirror();
+      const serverIsSeed =
+        srvExp && srvB2b && srvCols && looksLikeFreshServerSeed(srvExp, srvB2b, srvCols);
+
+      if (mirror?.hasCustomChanges && serverIsSeed) {
+        const m = mirror.store;
+        if (Array.isArray(m.tariffs) && m.tariffs.length > 0) setTariffs(m.tariffs);
+        if (Array.isArray(m.expedientes)) setExpedientes(m.expedientes);
+        if (Array.isArray(m.b2bInvoices)) setB2BInvoices(m.b2bInvoices);
+        if (Array.isArray(m.collaborators)) setCollaborators(m.collaborators);
+        if (m.partnerSettings) setSettings(m.partnerSettings);
+        void api.restoreStoreSnapshot(m).catch(() => {
+          // Mantener copia local aunque la re-hidratación remota falle
+        });
+        return;
+      }
+
+      if (srvTariffs) setTariffs(srvTariffs);
+      if (srvExp) setExpedientes(srvExp);
+      if (srvB2b) setB2BInvoices(srvB2b);
+      if (srvSettings) setSettings(srvSettings);
+      if (srvCols) setCollaborators(srvCols);
     });
     return () => {
       active = false;
@@ -154,6 +267,7 @@ export const App: React.FC = () => {
     if (Array.isArray(data.b2bInvoices)) setB2BInvoices(data.b2bInvoices);
     if (Array.isArray(data.collaborators)) setCollaborators(data.collaborators);
     if (data.partnerSettings) setSettings(data.partnerSettings);
+    persistMirror(data);
   };
 
   const handleAcceptCookies = () => {
@@ -242,21 +356,42 @@ export const App: React.FC = () => {
               whatsappNumber={settings.whatsappNumber}
               activeRefCode={activeRefCode}
               initialSampleId={pendingSampleId}
+              initialStudyInput={pendingStudyInput}
               onConsumeInitialSample={() => setPendingSampleId(null)}
-              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
-              onB2BInvoiceAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
+              onConsumeInitialStudy={() => setPendingStudyInput(null)}
+              onExpedienteCreated={(exp) => {
+                setExpedientes((prev) => {
+                  const next = [exp, ...prev];
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
+              onB2BInvoiceAdded={(inv) => {
+                setB2BInvoices((prev) => {
+                  const next = [inv, ...prev];
+                  persistMirror({ b2bInvoices: next });
+                  return next;
+                });
+              }}
               onNotify={notify}
             />
           )}
 
           {route === 'comparador' && (
             <ComparatorView
-              key={comparatorPowerPreset ? `preset-${comparatorPowerPreset}` : 'default'}
+              key={comparatorPreset ? JSON.stringify(comparatorPreset) : 'default'}
               tariffs={tariffs}
               partnerSplitPercent={settings.partnerSplitPercent}
               activeRefCode={activeRefCode}
-              initialPowerKw={comparatorPowerPreset}
-              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
+              initialPowerKw={comparatorPreset?.powerKw ?? null}
+              initialPreset={comparatorPreset}
+              onExpedienteCreated={(exp) => {
+                setExpedientes((prev) => {
+                  const next = [exp, ...prev];
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
               onNotify={notify}
             />
           )}
@@ -265,7 +400,7 @@ export const App: React.FC = () => {
             <ToolsHubView
               whatsappNumber={settings.whatsappNumber}
               onGoToComparator={(preset) => {
-                if (preset?.powerKw) setComparatorPowerPreset(preset.powerKw);
+                if (preset) setComparatorPreset(preset);
                 setRoute('comparador');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -282,7 +417,7 @@ export const App: React.FC = () => {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onGoToComparatorWithPower={(kw) => {
-                setComparatorPowerPreset(kw);
+                setComparatorPreset({ powerKw: kw });
                 setRoute('comparador');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -292,8 +427,29 @@ export const App: React.FC = () => {
           {route === 'b2b' && (
             <B2BAccountingView
               invoices={b2bInvoices}
-              onAdded={(inv) => setB2BInvoices((prev) => [inv, ...prev])}
-              onDeleted={(id) => setB2BInvoices((prev) => prev.filter((i) => i.id !== id))}
+              partnerSplitPercent={settings.partnerSplitPercent}
+              activeRefCode={activeRefCode}
+              onAdded={(inv) => {
+                setB2BInvoices((prev) => {
+                  const next = [inv, ...prev];
+                  persistMirror({ b2bInvoices: next });
+                  return next;
+                });
+              }}
+              onDeleted={(id) => {
+                setB2BInvoices((prev) => {
+                  const next = prev.filter((i) => i.id !== id);
+                  persistMirror({ b2bInvoices: next });
+                  return next;
+                });
+              }}
+              onExpedienteCreated={(exp) => {
+                setExpedientes((prev) => {
+                  const next = [exp, ...prev];
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
               onNotify={notify}
             />
           )}
@@ -303,8 +459,20 @@ export const App: React.FC = () => {
               collaborators={collaborators}
               expedientes={expedientes}
               partnerSplitPercent={settings.partnerSplitPercent}
-              onAdded={(col) => setCollaborators((prev) => [col, ...prev])}
-              onDeleted={(id) => setCollaborators((prev) => prev.filter((c) => c.id !== id))}
+              onAdded={(col) => {
+                setCollaborators((prev) => {
+                  const next = [col, ...prev];
+                  persistMirror({ collaborators: next });
+                  return next;
+                });
+              }}
+              onDeleted={(id) => {
+                setCollaborators((prev) => {
+                  const next = prev.filter((c) => c.id !== id);
+                  persistMirror({ collaborators: next });
+                  return next;
+                });
+              }}
               onSimulateRef={handleSimulateRef}
               onNotify={notify}
             />
@@ -315,20 +483,53 @@ export const App: React.FC = () => {
               expedientes={expedientes}
               tariffs={tariffs}
               settings={settings}
-              onSettingsUpdated={setSettings}
-              onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}
-              onExpedienteUpdated={(exp) =>
-                setExpedientes((prev) => prev.map((e) => (e.id === exp.id ? exp : e)))
-              }
-              onExpedientesReplaced={(list) => setExpedientes(list)}
-              onExpedienteDeleted={(id) =>
-                setExpedientes((prev) => prev.filter((e) => e.id !== id))
-              }
-              onTariffUpdated={(tariff) =>
-                setTariffs((prev) => prev.map((t) => (t.id === tariff.id ? tariff : t)))
-              }
-              onTariffCreated={(tariff) => setTariffs((prev) => [tariff, ...prev])}
-              onTariffsReset={(list) => setTariffs(list)}
+              onSettingsUpdated={(nextSettings) => {
+                setSettings(nextSettings);
+                persistMirror({ partnerSettings: nextSettings });
+              }}
+              onExpedienteCreated={(exp) => {
+                setExpedientes((prev) => {
+                  const next = [exp, ...prev];
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
+              onExpedienteUpdated={(exp) => {
+                setExpedientes((prev) => {
+                  const next = prev.map((e) => (e.id === exp.id ? exp : e));
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
+              onExpedientesReplaced={(list) => {
+                setExpedientes(list);
+                persistMirror({ expedientes: list });
+              }}
+              onExpedienteDeleted={(id) => {
+                setExpedientes((prev) => {
+                  const next = prev.filter((e) => e.id !== id);
+                  persistMirror({ expedientes: next });
+                  return next;
+                });
+              }}
+              onTariffUpdated={(tariff) => {
+                setTariffs((prev) => {
+                  const next = prev.map((t) => (t.id === tariff.id ? tariff : t));
+                  persistMirror({ tariffs: next });
+                  return next;
+                });
+              }}
+              onTariffCreated={(tariff) => {
+                setTariffs((prev) => {
+                  const next = [tariff, ...prev];
+                  persistMirror({ tariffs: next });
+                  return next;
+                });
+              }}
+              onTariffsReset={(list) => {
+                setTariffs(list);
+                persistMirror({ tariffs: list });
+              }}
               onStoreRestored={handleStoreRestored}
               onNotify={notify}
             />

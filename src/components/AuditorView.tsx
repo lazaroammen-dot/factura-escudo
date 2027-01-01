@@ -1,21 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Building2,
   CheckCircle2,
   FileText,
   FileUp,
+  Link2,
   MessageCircle,
   Printer,
   QrCode,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import { BRAND_CONFIG, buildWhatsAppLink } from '../config/brand';
 import { SAMPLE_INVOICES } from '../data/spanishMarketSeed';
 import { api } from '../lib/api';
 import { DEMO_CNMC_QR_URL, decodeQrFromImageFile, parseCnmcQrUrl } from '../lib/cnmcQrParser';
+import { generateSampleDatadisCsv, parseDistributorHourlyCsv } from '../lib/datadisCsvParser';
 import { runForensicAudit } from '../lib/forensicEngine';
+import { encodeStudyParam } from '../lib/shareableStudy';
 import {
   AnyTariff,
   AuditInput,
@@ -32,7 +37,9 @@ interface AuditorViewProps {
   whatsappNumber: string;
   activeRefCode?: string | null;
   initialSampleId?: string | null;
+  initialStudyInput?: AuditInput | null;
   onConsumeInitialSample: () => void;
+  onConsumeInitialStudy?: () => void;
   onExpedienteCreated: (exp: Expediente) => void;
   onB2BInvoiceAdded: (inv: B2BInvoiceRecord) => void;
   onNotify: (msg: string) => void;
@@ -45,7 +52,9 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   whatsappNumber,
   activeRefCode,
   initialSampleId,
+  initialStudyInput,
   onConsumeInitialSample,
+  onConsumeInitialStudy,
   onExpedienteCreated,
   onB2BInvoiceAdded,
   onNotify,
@@ -58,6 +67,8 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   const [result, setResult] = useState<AuditResult | null>(null);
   const [selectedRec, setSelectedRec] = useState<AuditRecommendation | null>(null);
   const [showProposalPreview, setShowProposalPreview] = useState(false);
+  const [showLiveEditor, setShowLiveEditor] = useState(false);
+  const [draftInput, setDraftInput] = useState<AuditInput | null>(null);
 
   // Campos de cierre (solo tras ver el diagnóstico Zero-Gate)
   const [clientName, setClientName] = useState('');
@@ -74,6 +85,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
     const audit = runForensicAudit(input, tariffs, honestyThreshold);
     setResult(audit);
     setSelectedRec(audit.recommendations[0] || null);
+    setDraftInput({ ...input });
   };
 
   useEffect(() => {
@@ -87,10 +99,30 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
     }
   }, [initialSampleId]);
 
+  useEffect(() => {
+    if (initialStudyInput) {
+      runAnalysis(initialStudyInput);
+      onConsumeInitialStudy?.();
+      onNotify('Estudio técnico cargado desde enlace compartido.');
+    }
+  }, [initialStudyInput]);
+
   const handleFileProcess = async (file: File) => {
     setBusy(true);
     setErrorMsg(null);
     try {
+      // 0) Si es CSV de contador inteligente (Datadis / distribuidora), procesamos 100% en navegador
+      if (file.name.toLowerCase().endsWith('.csv') || file.type.includes('csv')) {
+        const text = await file.text();
+        const parsedCsv = parseDistributorHourlyCsv(text, file.name);
+        if (!parsedCsv) {
+          setErrorMsg('El archivo CSV no parece una curva horaria válida de distribuidora (mínimo 24 filas con Fecha, Hora y Consumo_kWh).');
+          return;
+        }
+        runAnalysis(parsedCsv);
+        onNotify(`Curva horaria procesada localmente (${parsedCsv.hourlyRecordsCount || 0} lecturas).`);
+        return;
+      }
       // 1) Si es imagen, primero intentamos decodificar QR CNMC localmente (0 coste, precisión exacta)
       if (file.type.startsWith('image/')) {
         const qrText = await decodeQrFromImageFile(file);
@@ -267,7 +299,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               ref={fileRef}
               id="auditor-file-input"
               type="file"
-              accept=".pdf,image/*"
+              accept=".pdf,.csv,text/csv,image/*"
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -275,16 +307,17 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               }}
             />
             <FileUp size={32} className="text-emerald" style={{ marginBottom: 10 }} />
-            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF o imagen)'}</h3>
+            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF, foto o CSV Datadis)'}</h3>
             <p className="text-muted" style={{ marginTop: 6 }}>
-              Si tu foto incluye el QR oficial CNMC se decodifica localmente al instante. No leemos DNI ni IBAN.
+              Lee PDF, QR oficial CNMC o curvas horarias CSV de distribuidora (Datadis, e-distribución, i-DE) en tu
+              navegador. No almacenamos DNI ni IBAN.
             </p>
           </div>
 
           <div className="stack-sm">
             <label htmlFor="qr-url-input" className="text-secondary fw-bold" style={{ fontSize: '0.84rem' }}>
               <QrCode size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              ¿Tienes la URL del QR oficial CNMC? Pégala aquí
+              ¿Tienes la URL del QR oficial CNMC o quieres probar una curva horaria?
             </label>
             <div className="row-wrap">
               <input
@@ -313,6 +346,22 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                 }}
               >
                 Probar QR ejemplo
+              </button>
+              <button
+                id="datadis-demo-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const csv = generateSampleDatadisCsv();
+                  const parsedCsv = parseDistributorHourlyCsv(csv, 'curva_datadis_ejemplo_720h.csv');
+                  if (parsedCsv) {
+                    runAnalysis(parsedCsv);
+                    onNotify(`Curva Datadis de ejemplo procesada (${parsedCsv.hourlyRecordsCount} lecturas horarias).`);
+                  }
+                }}
+              >
+                <Activity size={14} />
+                Probar curva CSV Datadis (720h)
               </button>
             </div>
           </div>
@@ -381,6 +430,34 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             </div>
             <div className="row-wrap">
               <button
+                id="aud-toggle-live-editor"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setDraftInput({ ...result.input });
+                  setShowLiveEditor((prev) => !prev);
+                }}
+              >
+                <SlidersHorizontal size={15} />
+                {showLiveEditor ? 'Cerrar ajuste' : 'Ajustar datos / Simular'}
+              </button>
+              <button
+                id="aud-share-study-link"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  const encoded = encodeStudyParam(result.input);
+                  const url = `${window.location.origin}/?estudio=${encoded}`;
+                  if (navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(url);
+                  }
+                  onNotify('Enlace técnico del estudio copiado (sin CUPS ni datos personales).');
+                }}
+              >
+                <Link2 size={15} />
+                Copiar enlace estudio
+              </button>
+              <button
                 id="aud-toggle-proposal-preview"
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -400,6 +477,326 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               </button>
             </div>
           </div>
+
+          {showLiveEditor && draftInput && (
+            <form
+              className="card stack-md no-print"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runAnalysis({
+                  ...draftInput,
+                  source: draftInput.source === 'datadis_csv' ? 'datadis_csv' : 'manual',
+                });
+                setShowLiveEditor(false);
+                onNotify('Estudio recalculado con los parámetros actualizados.');
+              }}
+            >
+              <div className="row-between">
+                <div>
+                  <span className="section-eyebrow" style={{ marginBottom: 2 }}>Editor en vivo · Simulador</span>
+                  <h3 style={{ fontSize: '1.05rem' }}>Ajusta consumo, potencia, factura actual o código postal</h3>
+                </div>
+              </div>
+              <div className="field-grid">
+                <div className="field">
+                  <label htmlFor="edit-supply-type">Tipo de suministro</label>
+                  <select
+                    id="edit-supply-type"
+                    className="select"
+                    value={draftInput.supplyType}
+                    onChange={(e) =>
+                      setDraftInput({
+                        ...draftInput,
+                        supplyType: e.target.value as AuditInput['supplyType'],
+                      })
+                    }
+                  >
+                    <option value="luz_20td">Luz 2.0TD (Hogar)</option>
+                    <option value="luz_30td">Luz 3.0TD (Empresa)</option>
+                    <option value="gas">Gas natural</option>
+                    <option value="teleco">Fibra y móvil</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-segment">Segmento</label>
+                  <select
+                    id="edit-segment"
+                    className="select"
+                    value={draftInput.segment}
+                    onChange={(e) =>
+                      setDraftInput({
+                        ...draftInput,
+                        segment: e.target.value as AuditInput['segment'],
+                      })
+                    }
+                  >
+                    <option value="hogar">Hogar / Particular</option>
+                    <option value="empresa">Empresa / Autónomo</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-cp">Código postal</label>
+                  <input
+                    id="edit-cp"
+                    className="input mono"
+                    maxLength={5}
+                    value={draftInput.postalCode}
+                    onChange={(e) =>
+                      setDraftInput({
+                        ...draftInput,
+                        postalCode: e.target.value.replace(/\D/g, '').slice(0, 5),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-billing-days">Días del periodo</label>
+                  <input
+                    id="edit-billing-days"
+                    type="number"
+                    min={15}
+                    max={366}
+                    className="input tabular"
+                    value={draftInput.billingDays}
+                    onChange={(e) =>
+                      setDraftInput({
+                        ...draftInput,
+                        billingDays: Math.max(15, Math.min(366, Number(e.target.value) || 30)),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-total-eur">Importe factura actual (€)</label>
+                  <input
+                    id="edit-total-eur"
+                    type="number"
+                    step="0.01"
+                    min={1}
+                    className="input tabular"
+                    value={draftInput.currentTotalEurPeriod}
+                    onChange={(e) =>
+                      setDraftInput({
+                        ...draftInput,
+                        currentTotalEurPeriod: Math.max(1, Number(e.target.value) || 1),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-provider">Compañía actual</label>
+                  <input
+                    id="edit-provider"
+                    className="input"
+                    value={draftInput.provider}
+                    onChange={(e) => setDraftInput({ ...draftInput, provider: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {(draftInput.supplyType === 'luz_20td' || draftInput.supplyType === 'luz_30td') && (
+                <>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label htmlFor="edit-p1-kw">Potencia P1 (kW)</label>
+                      <input
+                        id="edit-p1-kw"
+                        type="number"
+                        step="0.05"
+                        className="input tabular"
+                        value={draftInput.powerP1Kw ?? 4.6}
+                        onChange={(e) => setDraftInput({ ...draftInput, powerP1Kw: Number(e.target.value) || 4.6 })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-p2-kw">Potencia P2 (kW)</label>
+                      <input
+                        id="edit-p2-kw"
+                        type="number"
+                        step="0.05"
+                        className="input tabular"
+                        value={draftInput.powerP2Kw ?? draftInput.powerP1Kw ?? 4.6}
+                        onChange={(e) => setDraftInput({ ...draftInput, powerP2Kw: Number(e.target.value) || 4.6 })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-kwh-p1">Consumo P1 Punta (kWh)</label>
+                      <input
+                        id="edit-kwh-p1"
+                        type="number"
+                        step="1"
+                        className="input tabular"
+                        value={draftInput.kwhP1 ?? 0}
+                        onChange={(e) => setDraftInput({ ...draftInput, kwhP1: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-kwh-p2">Consumo P2 Llano (kWh)</label>
+                      <input
+                        id="edit-kwh-p2"
+                        type="number"
+                        step="1"
+                        className="input tabular"
+                        value={draftInput.kwhP2 ?? 0}
+                        onChange={(e) => setDraftInput({ ...draftInput, kwhP2: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-kwh-p3">Consumo P3 Valle (kWh)</label>
+                      <input
+                        id="edit-kwh-p3"
+                        type="number"
+                        step="1"
+                        className="input tabular"
+                        value={draftInput.kwhP3 ?? 0}
+                        onChange={(e) => setDraftInput({ ...draftInput, kwhP3: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-surplus-kwh">Excedente solar (kWh)</label>
+                      <input
+                        id="edit-surplus-kwh"
+                        type="number"
+                        step="1"
+                        className="input tabular"
+                        value={draftInput.surplusKwh ?? 0}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          setDraftInput({ ...draftInput, surplusKwh: val, hasSolarSurplus: val > 0 });
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-vampire-eur">Seguro / Vampiro (€/mes)</label>
+                      <input
+                        id="edit-vampire-eur"
+                        type="number"
+                        step="0.1"
+                        className="input tabular"
+                        value={draftInput.vampireMonthlyEur ?? 0}
+                        onChange={(e) => setDraftInput({ ...draftInput, vampireMonthlyEur: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-reactive-eur">Penalización reactiva (€/fact.)</label>
+                      <input
+                        id="edit-reactive-eur"
+                        type="number"
+                        step="1"
+                        className="input tabular"
+                        value={draftInput.reactivePenaltyEur ?? 0}
+                        onChange={(e) => setDraftInput({ ...draftInput, reactivePenaltyEur: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                  </div>
+                  <label className="checkbox-line">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftInput.hasBonoSocial)}
+                      onChange={(e) => setDraftInput({ ...draftInput, hasBonoSocial: e.target.checked })}
+                    />
+                    <span>Tiene Bono Social eléctrico activo (activa escudo de protección PVPC).</span>
+                  </label>
+                </>
+              )}
+
+              {draftInput.supplyType === 'gas' && (
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="edit-gas-toll">Peaje gas</label>
+                    <select
+                      id="edit-gas-toll"
+                      className="select"
+                      value={draftInput.gasToll || 'RL.2'}
+                      onChange={(e) => setDraftInput({ ...draftInput, gasToll: e.target.value as AuditInput['gasToll'] })}
+                    >
+                      <option value="RL.1">RL.1 (agua / cocina)</option>
+                      <option value="RL.2">RL.2 (calefacción hogar)</option>
+                      <option value="RL.3">RL.3 (alto consumo / negocio)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-gas-kwh">Consumo gas periodo (kWh)</label>
+                    <input
+                      id="edit-gas-kwh"
+                      type="number"
+                      className="input tabular"
+                      value={draftInput.gasKwhPeriod ?? 600}
+                      onChange={(e) => setDraftInput({ ...draftInput, gasKwhPeriod: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-gas-vampire">Mantenimiento Servigas (€/mes)</label>
+                    <input
+                      id="edit-gas-vampire"
+                      type="number"
+                      step="0.1"
+                      className="input tabular"
+                      value={draftInput.vampireMonthlyEur ?? 0}
+                      onChange={(e) => setDraftInput({ ...draftInput, vampireMonthlyEur: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {draftInput.supplyType === 'teleco' && (
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="edit-tel-fiber">Fibra actual (Mbps)</label>
+                    <input
+                      id="edit-tel-fiber"
+                      type="number"
+                      className="input tabular"
+                      value={draftInput.currentFiberMbps ?? 600}
+                      onChange={(e) => setDraftInput({ ...draftInput, currentFiberMbps: Math.max(100, Number(e.target.value) || 600) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-tel-lines">Líneas móviles</label>
+                    <input
+                      id="edit-tel-lines"
+                      type="number"
+                      min={1}
+                      className="input tabular"
+                      value={draftInput.currentMobileLines ?? 1}
+                      onChange={(e) => setDraftInput({ ...draftInput, currentMobileLines: Math.max(1, Number(e.target.value) || 1) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-tel-promo">Cuota promo inicial (€/mes)</label>
+                    <input
+                      id="edit-tel-promo"
+                      type="number"
+                      step="0.1"
+                      className="input tabular"
+                      value={draftInput.currentPromoPrice ?? 29}
+                      onChange={(e) => setDraftInput({ ...draftInput, currentPromoPrice: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="edit-tel-post">Cuota tras promo (€/mes)</label>
+                    <input
+                      id="edit-tel-post"
+                      type="number"
+                      step="0.1"
+                      className="input tabular"
+                      value={draftInput.currentPostPromoPrice ?? draftInput.currentTotalEurPeriod}
+                      onChange={(e) => setDraftInput({ ...draftInput, currentPostPromoPrice: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="row-wrap" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowLiveEditor(false)}>
+                  Cancelar
+                </button>
+                <button id="aud-apply-live-edit" type="submit" className="btn btn-primary btn-sm">
+                  Aplicar cambios y recalcular
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* HOJA DE PROPUESTA FORMAL (solo visible en vista previa o al imprimir/PDF) */}
           <section

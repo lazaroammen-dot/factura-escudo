@@ -5,17 +5,20 @@ import {
   Clock,
   MessageCircle,
   ShieldCheck,
+  Sun,
   Zap,
 } from 'lucide-react';
 import { BRAND_CONFIG, buildWhatsAppLink } from '../config/brand';
+import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
+import { ComparatorPreset } from '../types/domain';
 
 interface ToolsHubViewProps {
   whatsappNumber: string;
-  onGoToComparator: (preset?: { powerKw?: number }) => void;
+  onGoToComparator: (preset?: ComparatorPreset) => void;
   onNotify: (msg: string) => void;
 }
 
-type ToolTab = 'potencia' | 'bono' | 'permanencia';
+type ToolTab = 'potencia' | 'bono' | 'permanencia' | 'solar';
 
 interface ApplianceItem {
   id: string;
@@ -177,6 +180,65 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
     };
   }, [maxPenaltyEur, totalMonths, remainingMonths, monthlySavingEur]);
 
+  // 4) Simulador Autoconsumo Solar y Batería Virtual (12 meses)
+  const [solarCp, setSolarCp] = useState('28010');
+  const [solarPowerKw, setSolarPowerKw] = useState(4.6);
+  const [solarGridKwhMonth, setSolarGridKwhMonth] = useState(210);
+  const [solarSurplusKwhMonth, setSolarSurplusKwhMonth] = useState(260);
+  const [buyPriceKwh, setBuyPriceKwh] = useState(0.132);
+  const [surplusPriceKwh, setSurplusPriceKwh] = useState(0.08);
+
+  const solarCalc = useMemo(() => {
+    const taxInfo = resolvePostalTaxInfo(solarCp);
+    const gridWeights = [1.3, 1.2, 1.05, 0.9, 0.8, 0.75, 0.8, 0.8, 0.85, 0.95, 1.2, 1.4];
+    const solarWeights = [0.45, 0.6, 0.9, 1.1, 1.35, 1.55, 1.65, 1.5, 1.15, 0.85, 0.5, 0.4];
+    const monthlyFixedBase = (solarPowerKw * (34.5 + 12.8)) / 12;
+    const meterMonth = 0.81;
+
+    let annualNoComp = 0;
+    let annualSimplified = 0;
+    let annualVirtualBattery = 0;
+    let lostSurplusEur = 0;
+    let bvWalletEur = 0;
+
+    for (let m = 0; m < 12; m += 1) {
+      const gridKwh = solarGridKwhMonth * gridWeights[m];
+      const surplusKwh = solarSurplusKwhMonth * solarWeights[m];
+      const energyCost = gridKwh * buyPriceKwh;
+      const surplusValue = surplusKwh * surplusPriceKwh;
+
+      // 1) Sin compensar excedentes
+      const billNoComp = ((energyCost + monthlyFixedBase) * (1 + taxInfo.ieeRate) + meterMonth) * (1 + taxInfo.electricityTaxRate);
+      annualNoComp += billNoComp;
+
+      // 2) Compensación simplificada clásica (tope = energía consumida ese mes)
+      const appliedComp = Math.min(energyCost, surplusValue);
+      lostSurplusEur += Math.max(0, surplusValue - energyCost);
+      const billSimp =
+        ((Math.max(0, energyCost - appliedComp) + monthlyFixedBase) * (1 + taxInfo.ieeRate) + meterMonth) *
+        (1 + taxInfo.electricityTaxRate);
+      annualSimplified += billSimp;
+
+      // 3) Batería Virtual (excedentes no compensados se guardan en hucha € y descuentan fijo/impuestos)
+      const excessForWallet = Math.max(0, surplusValue - energyCost);
+      bvWalletEur += excessForWallet;
+      const grossAfterEnergyComp = billSimp;
+      const usedFromWallet = Math.min(bvWalletEur, grossAfterEnergyComp);
+      bvWalletEur -= usedFromWallet;
+      annualVirtualBattery += Math.max(0, grossAfterEnergyComp - usedFromWallet);
+    }
+
+    return {
+      taxInfo,
+      annualNoComp: Number(annualNoComp.toFixed(0)),
+      annualSimplified: Number(annualSimplified.toFixed(0)),
+      annualVirtualBattery: Number(annualVirtualBattery.toFixed(0)),
+      savedByBvEur: Number(Math.max(0, annualSimplified - annualVirtualBattery).toFixed(0)),
+      lostSurplusEur: Number(lostSurplusEur.toFixed(0)),
+      remainingWalletEur: Number(bvWalletEur.toFixed(0)),
+    };
+  }, [solarCp, solarPowerKw, solarGridKwhMonth, solarSurplusKwhMonth, buyPriceKwh, surplusPriceKwh]);
+
   return (
     <div className="container section">
       <div className="section-header">
@@ -184,7 +246,7 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
           <span className="section-eyebrow">Herramientas gratuitas · Toda España</span>
           <h1>Calculadoras de Ahorro y Normativa</h1>
           <p className="section-lead">
-            Tres herramientas directas sin registro ni captación agresiva para tomar la decisión correcta antes de
+            Cuatro herramientas directas sin registro ni captación agresiva para tomar la decisión correcta antes de
             cambiar de compañía.
           </p>
         </div>
@@ -199,6 +261,15 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
         >
           <Zap size={16} />
           Potencia Óptima (kW)
+        </button>
+        <button
+          id="tool-tab-solar"
+          type="button"
+          className={`tab-btn ${tab === 'solar' ? 'active' : ''}`}
+          onClick={() => setTab('solar')}
+        >
+          <Sun size={16} />
+          Solar y Batería Virtual
         </button>
         <button
           id="tool-tab-bono"
@@ -528,6 +599,165 @@ export const ToolsHubView: React.FC<ToolsHubViewProps> = ({
               <MessageCircle size={17} />
               Activar aviso por WhatsApp antes del fin
             </a>
+          </div>
+        </div>
+      )}
+
+      {/* 4. SOLAR Y BATERÍA VIRTUAL */}
+      {tab === 'solar' && (
+        <div className="grid-2">
+          <div className="card stack-md">
+            <div>
+              <h3>Simulador anual de placas solares y Batería Virtual</h3>
+              <p className="text-muted" style={{ marginTop: 4 }}>
+                Modela la estacionalidad real de España (invierno vs verano) para comprobar cuánto pierdes si tus
+                excedentes caducan cada mes frente a una hucha en euros (Batería Virtual).
+              </p>
+            </div>
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="solar-cp">Código postal</label>
+                <input
+                  id="solar-cp"
+                  className="input mono"
+                  maxLength={5}
+                  value={solarCp}
+                  onChange={(e) => setSolarCp(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-power">Potencia contratada (kW)</label>
+                <input
+                  id="solar-power"
+                  type="number"
+                  step="0.1"
+                  min="2.3"
+                  max="15"
+                  className="input tabular"
+                  value={solarPowerKw}
+                  onChange={(e) => setSolarPowerKw(Math.max(2.3, Number(e.target.value) || 4.6))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-grid-kwh">Consumo medio de red (kWh/mes)</label>
+                <input
+                  id="solar-grid-kwh"
+                  type="number"
+                  min="20"
+                  max="3000"
+                  className="input tabular"
+                  value={solarGridKwhMonth}
+                  onChange={(e) => setSolarGridKwhMonth(Math.max(20, Number(e.target.value) || 0))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-surplus-kwh">Excedentes vertidos (kWh/mes)</label>
+                <input
+                  id="solar-surplus-kwh"
+                  type="number"
+                  min="0"
+                  max="3000"
+                  className="input tabular"
+                  value={solarSurplusKwhMonth}
+                  onChange={(e) => setSolarSurplusKwhMonth(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-buy-price">Precio compra (€/kWh)</label>
+                <input
+                  id="solar-buy-price"
+                  type="number"
+                  step="0.005"
+                  min="0.05"
+                  className="input mono"
+                  value={buyPriceKwh}
+                  onChange={(e) => setBuyPriceKwh(Math.max(0.05, Number(e.target.value) || 0.132))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="solar-surplus-price">Pago excedentes (€/kWh)</label>
+                <input
+                  id="solar-surplus-price"
+                  type="number"
+                  step="0.005"
+                  min="0.01"
+                  className="input mono"
+                  value={surplusPriceKwh}
+                  onChange={(e) => setSurplusPriceKwh(Math.max(0.01, Number(e.target.value) || 0.08))}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="card-elevated stack-md" style={{ justifyContent: 'space-between' }}>
+            <div className="stack-md">
+              <div className="row-between">
+                <span className="section-eyebrow" style={{ marginBottom: 0 }}>Comparativa anual (12 meses)</span>
+                <span className="tag tag-neutral">
+                  {solarCalc.taxInfo.province} · {solarCalc.taxInfo.taxName} {(solarCalc.taxInfo.electricityTaxRate * 100).toFixed(0)}%
+                </span>
+              </div>
+
+              <div className="grid-2">
+                <div className="card-stone">
+                  <div className="kpi-label">Sin compensación</div>
+                  <div className="kpi-value" style={{ fontSize: '1.35rem' }}>{solarCalc.annualNoComp} €</div>
+                  <div className="kpi-sub">Pagas toda la red importada</div>
+                </div>
+                <div className="card-stone">
+                  <div className="kpi-label">Compensación clásica</div>
+                  <div className="kpi-value" style={{ fontSize: '1.35rem' }}>{solarCalc.annualSimplified} €</div>
+                  <div className="kpi-sub">Tope: término energía mensual</div>
+                </div>
+                <div className="proposal-metric highlight">
+                  <div className="kpi-label">Con Batería Virtual</div>
+                  <div className="kpi-value text-emerald" style={{ fontSize: '1.45rem' }}>
+                    {solarCalc.annualVirtualBattery} €
+                  </div>
+                  <div className="kpi-sub">Acumula saldo verano → invierno</div>
+                </div>
+                <div className="card-stone">
+                  <div className="kpi-label">Excedentes salvados BV</div>
+                  <div className="kpi-value text-emerald" style={{ fontSize: '1.35rem' }}>
+                    +{solarCalc.savedByBvEur} €
+                  </div>
+                  <div className="kpi-sub">Hucha libre fin de año: {solarCalc.remainingWalletEur} €</div>
+                </div>
+              </div>
+
+              <div className={`finding-row ${solarCalc.lostSurplusEur >= 40 ? 'ok' : 'warning'}`}>
+                <div className="stack-sm">
+                  <div className="fw-bold">
+                    {solarCalc.lostSurplusEur >= 40
+                      ? `Sin Batería Virtual pierdes ~${solarCalc.lostSurplusEur} €/año de excedentes en verano`
+                      : 'Con tu perfil actual, la compensación simplificada aprovecha casi todo el excedente'}
+                  </div>
+                  <p className="text-secondary" style={{ fontSize: '0.85rem' }}>
+                    El simulador aplica curva estacional (más red en invierno, más sol en verano). Verifica siempre que
+                    la tarifa solar no cobre cuota mensual de Batería Virtual superior al ahorro extra.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <button
+              id="solar-go-comparator-btn"
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                onGoToComparator({
+                  powerKw: solarPowerKw,
+                  hasSolar: true,
+                  surplusKwhMonth: solarSurplusKwhMonth,
+                  postalCode: solarCp,
+                });
+                onNotify('Comparador abierto con filtros de autoconsumo y excedentes aplicados.');
+              }}
+            >
+              <Sun size={17} />
+              Ver tarifas solares con {solarSurplusKwhMonth} kWh/mes
+              <ArrowRight size={16} />
+            </button>
           </div>
         </div>
       )}

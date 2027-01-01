@@ -213,7 +213,7 @@ export function runForensicAudit(
   honestyThreshold = BRAND_CONFIG.defaults.honestyThresholdEurYear
 ): AuditResult {
   const taxInfo = resolvePostalTaxInfo(input.postalCode);
-  const annualFactor = 365 / Math.max(15, Math.min(120, input.billingDays || 30));
+  const annualFactor = 365 / Math.max(15, Math.min(366, input.billingDays || 30));
   const normalizedAnnualCurrentEur = Number((input.currentTotalEurPeriod * annualFactor).toFixed(2));
   const normalizedMonthlyCurrentEur = Number((normalizedAnnualCurrentEur / 12).toFixed(2));
 
@@ -221,6 +221,23 @@ export function runForensicAudit(
   let powerOptimizationSavingEur = 0;
   let vampireAnnualCostEur = 0;
   let reactiveAnnualPenaltyEur = 0;
+
+  if (input.source === 'datadis_csv' && input.hourlyRecordsCount) {
+    const k1 = input.kwhP1 || 0;
+    const k2 = input.kwhP2 || 0;
+    const k3 = input.kwhP3 || 0;
+    const totalKwh = Math.max(0.1, k1 + k2 + k3);
+    const p1Pct = Math.round((k1 / totalKwh) * 100);
+    const p2Pct = Math.round((k2 / totalKwh) * 100);
+    const p3Pct = Math.max(0, 100 - p1Pct - p2Pct);
+    findings.push({
+      id: 'datadis-hourly-precision',
+      severity: 'ok',
+      title: `Curva real procesada: ${input.hourlyRecordsCount.toLocaleString('es-ES')} lecturas horarias`,
+      description: `Reparto exacto 2.0TD detectado: Punta ${p1Pct}% · Llano ${p2Pct}% · Valle ${p3Pct}%. Pico horario máximo registrado: ${(input.powerPeakMeasuredKw || 0).toFixed(2)} kW.`,
+      estimatedAnnualImpactEur: 0,
+    });
+  }
 
   // 1) Detector de Servicios Vampiro
   if (input.vampireMonthlyEur && input.vampireMonthlyEur > 0) {
@@ -481,6 +498,8 @@ export function runForensicAudit(
     qr_cnmc: 'Datos leídos con precisión matemática del QR oficial CNMC (privacidad local en navegador).',
     pdf_upload: 'Texto y conceptos extraídos automáticamente de tu PDF de factura sin almacenar DNI ni IBAN.',
     image_ocr: 'Datos pre-leídos desde tu imagen de factura. Revisa si deseas ajustar algún valor antes de tramitar.',
+    datadis_csv: 'Curva horaria oficial de contador inteligente (CSV Datadis / distribuidora) procesada localmente en tu navegador.',
+    shared_link: 'Estudio técnico cargado desde un enlace compartido anónimo (sin CUPS ni datos personales).',
     sample: 'Caso real de demostración cargado en 1 clic para comprobar el motor forense.',
     manual: 'Cálculo generado a partir de tu estimación manual de consumo.',
   };

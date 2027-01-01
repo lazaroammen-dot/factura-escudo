@@ -542,10 +542,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="card stack-sm" style={{ justifyContent: 'space-between' }}>
             <div className="stack-sm">
               <span className="section-eyebrow">Herramientas gratuitas</span>
-              <h3>Calculadoras de potencia, Bono Social y permanencia</h3>
+              <h3>Calculadoras de potencia, solar, Bono Social y permanencia</h3>
               <p className="text-secondary">
-                Comprueba en 1 minuto cuántos kW necesitas en tramos de 0,1 kW, si cumples umbrales de Bono Social o si
-                te compensa romper una permanencia hoy.
+                Ajusta tramos de 0,1 kW, simula excedentes solares con Batería Virtual, verifica el Bono Social o
+                calcula si compensa romper una permanencia.
               </p>
             </div>
             <div>
