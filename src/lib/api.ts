@@ -12,6 +12,7 @@ import {
   PublicLeadPayload,
   PublicLeadResponse,
   PvpcTodayData,
+  ReadinessState,
   ReconciliationReport,
   StoreData,
   StoreSnapshot,
@@ -88,7 +89,17 @@ export const api = {
       status: string;
       catalogVersion: string;
       authConfigured: boolean;
-      persistence: { adapter: string; ephemeral: boolean; productionReady: boolean; migrationsVersion: string };
+      oidcConfigured?: boolean;
+      persistence: {
+        adapter: string;
+        durable?: boolean;
+        ephemeral: boolean;
+        connected?: boolean;
+        migrated?: boolean;
+        productionReady: boolean;
+        migrationsVersion: string | null;
+      };
+      readiness?: ReadinessState;
     }>('/api/health'),
 
   getSession: async (): Promise<AuthSessionResponse> => {
@@ -97,10 +108,27 @@ export const api = {
     return data;
   },
 
+  exchangeOidcToken: async (idToken: string): Promise<AuthSessionResponse> => {
+    const data = await fetchJson<AuthSessionResponse>('/api/auth/oidc/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
+    });
+    if (data.csrfToken) setCsrfToken(data.csrfToken);
+    return data;
+  },
+
   login: async (email: string, password: string): Promise<AuthSessionResponse> => {
     const data = await fetchJson<AuthSessionResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    });
+    if (data.csrfToken) setCsrfToken(data.csrfToken);
+    return data;
+  },
+
+  rotateSession: async (): Promise<AuthSessionResponse> => {
+    const data = await fetchJson<AuthSessionResponse>('/api/auth/rotate', {
+      method: 'POST',
     });
     if (data.csrfToken) setCsrfToken(data.csrfToken);
     return data;

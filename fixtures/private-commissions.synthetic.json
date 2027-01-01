@@ -1,0 +1,119 @@
+{
+  "_notice": "Fixture sintético de comisiones de canal SOLO para pruebas/backoffice servidor. Nunca importar en bundle cliente ni publicar como oferta real.",
+  "tariffs": {
+    "luz-imagina-sin-horas": {
+      "estimatedChannelCommissionEur": 75,
+      "clawbackMonths": 6
+    },
+    "luz-endesa-conecta": {
+      "estimatedChannelCommissionEur": 85,
+      "clawbackMonths": 9
+    },
+    "luz-octopus-relax": {
+      "estimatedChannelCommissionEur": 65,
+      "clawbackMonths": 6
+    },
+    "luz-octopus-solar": {
+      "estimatedChannelCommissionEur": 95,
+      "clawbackMonths": 6
+    },
+    "luz-gana-tramos": {
+      "estimatedChannelCommissionEur": 70,
+      "clawbackMonths": 6
+    },
+    "luz-visalia-fija": {
+      "estimatedChannelCommissionEur": 80,
+      "clawbackMonths": 6
+    },
+    "luz-pepeenergy": {
+      "estimatedChannelCommissionEur": 55,
+      "clawbackMonths": 6
+    },
+    "luz-iberdrola-online": {
+      "estimatedChannelCommissionEur": 90,
+      "clawbackMonths": 12
+    },
+    "luz-totalenergies-aire": {
+      "estimatedChannelCommissionEur": 80,
+      "clawbackMonths": 9
+    },
+    "luz-plenitude-facil": {
+      "estimatedChannelCommissionEur": 70,
+      "clawbackMonths": 6
+    },
+    "luz-30td-audax": {
+      "estimatedChannelCommissionEur": 680,
+      "clawbackMonths": 12
+    },
+    "luz-30td-factor": {
+      "estimatedChannelCommissionEur": 820,
+      "clawbackMonths": 12
+    },
+    "luz-30td-endesa": {
+      "estimatedChannelCommissionEur": 590,
+      "clawbackMonths": 12
+    },
+    "luz-30td-naturgy": {
+      "estimatedChannelCommissionEur": 620,
+      "clawbackMonths": 12
+    },
+    "gas-naturgy-por-uso": {
+      "estimatedChannelCommissionEur": 55,
+      "clawbackMonths": 6
+    },
+    "gas-endesa-conecta": {
+      "estimatedChannelCommissionEur": 60,
+      "clawbackMonths": 6
+    },
+    "gas-totalenergies": {
+      "estimatedChannelCommissionEur": 50,
+      "clawbackMonths": 6
+    },
+    "gas-repsol-mas": {
+      "estimatedChannelCommissionEur": 75,
+      "clawbackMonths": 9
+    },
+    "tel-alemobil-500": {
+      "estimatedChannelCommissionEur": 85,
+      "clawbackMonths": 6
+    },
+    "tel-orange-antidigi": {
+      "estimatedChannelCommissionEur": 115,
+      "clawbackMonths": 6
+    },
+    "tel-visalia-600": {
+      "estimatedChannelCommissionEur": 75,
+      "clawbackMonths": 6
+    },
+    "tel-pepephone-1gb": {
+      "estimatedChannelCommissionEur": 70,
+      "clawbackMonths": 4
+    },
+    "tel-simyo-600": {
+      "estimatedChannelCommissionEur": 65,
+      "clawbackMonths": 4
+    },
+    "tel-adamo-1gb": {
+      "estimatedChannelCommissionEur": 90,
+      "clawbackMonths": 6
+    },
+    "tel-sintetico-pyme": {
+      "estimatedChannelCommissionEur": 240,
+      "clawbackMonths": 9
+    }
+  },
+  "enterpriseTelecom": {
+    "b2b-quote-multisede-pro": {
+      "estimatedChannelCommissionEur": 0,
+      "clawbackMonths": 12
+    },
+    "b2b-quote-ucaas-teams": {
+      "estimatedChannelCommissionEur": 0,
+      "clawbackMonths": 12
+    },
+    "b2b-synth-partner-pyme": {
+      "estimatedChannelCommissionEur": 220,
+      "clawbackMonths": 9
+    }
+  }
+}

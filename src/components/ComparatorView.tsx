@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
+  Download,
+  FileUp,
   Flame,
   Info,
   Network,
@@ -8,6 +10,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Wallet,
   Wifi,
   Zap,
 } from 'lucide-react';
@@ -25,6 +28,14 @@ import {
   estimateTelecomReal12MonthsEur,
   isTariffActiveAndVerified,
 } from '../lib/forensicEngine';
+import {
+  evaluatePrepaidRollover,
+  SYNTHETIC_PREPAID_ROLLOVER_EXAMPLE,
+} from '../lib/prepaidTelecomModel';
+import {
+  generateBlankSupplierQuoteTemplate,
+  parseStructuredSupplierQuote,
+} from '../lib/quoteTemplate';
 import { resolvePostalTaxInfo } from '../lib/spanishTaxAndGeo';
 import {
   AnyTariff,
@@ -34,6 +45,8 @@ import {
   EnterpriseTelecomOption,
   Expediente,
   GasTariff,
+  PrepaidRolloverInput,
+  ReadinessState,
   TelecomTariff,
 } from '../types/domain';
 
@@ -42,6 +55,7 @@ interface ComparatorViewProps {
   enterpriseTelecom: EnterpriseTelecomOption[];
   partnerSplitPercent: number;
   activeRefCode?: string | null;
+  readiness?: ReadinessState | null;
   initialPowerKw?: number | null;
   initialPreset?: ComparatorPreset | null;
   onExpedienteCreated: (exp: Expediente) => void;
@@ -54,10 +68,13 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   tariffs,
   enterpriseTelecom,
   activeRefCode,
+  readiness = null,
   initialPowerKw,
   initialPreset,
   onNotify,
 }) => {
+  const captureEnabled = Boolean(readiness?.captureEnabled);
+  const activePolicyVersion = readiness?.activeConsentPolicyVersion || BRAND_CONFIG.consentPolicyVersion;
   const [tab, setTab] = useState<CompTab>('luz_20td');
   const [postalCode, setPostalCode] = useState(initialPreset?.postalCode || '28010');
   const [showCriteria, setShowCriteria] = useState(false);
@@ -85,6 +102,18 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     postalCode: initialPreset?.postalCode || '28010',
   });
 
+  // Presupuestos privados importados SOLO en memoria local del navegador
+  const [localPrivateQuotes, setLocalPrivateQuotes] = useState<EnterpriseTelecomOption[]>([]);
+  const [showLocalQuotePanel, setShowLocalQuotePanel] = useState(false);
+  const [localQuoteText, setLocalQuoteText] = useState('');
+  const [localQuoteErrors, setLocalQuoteErrors] = useState<string[]>([]);
+
+  // Simulador prepago con arrastre (caja vs coste real de servicio)
+  const [showPrepaidPanel, setShowPrepaidPanel] = useState(false);
+  const [prepaidInput, setPrepaidInput] = useState<PrepaidRolloverInput>(
+    SYNTHETIC_PREPAID_ROLLOVER_EXAMPLE
+  );
+
   // Modal de solicitud con consentimiento RGPD granular desmarcado por defecto
   const [selectedTariffLabel, setSelectedTariffLabel] = useState<{
     provider: string;
@@ -102,14 +131,50 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
 
   const taxInfo = useMemo(() => resolvePostalTaxInfo(postalCode), [postalCode]);
 
+  const combinedB2bCatalog = useMemo(
+    () => [...localPrivateQuotes, ...enterpriseTelecom],
+    [localPrivateQuotes, enterpriseTelecom]
+  );
+
   const b2bEvaluations = useMemo(
     () =>
-      evaluateEnterpriseTelecom(enterpriseTelecom, {
+      evaluateEnterpriseTelecom(combinedB2bCatalog, {
         ...b2bReq,
         postalCode,
       }),
-    [enterpriseTelecom, b2bReq, postalCode]
+    [combinedB2bCatalog, b2bReq, postalCode]
   );
+
+  const prepaidResult = useMemo(
+    () => evaluatePrepaidRollover(prepaidInput),
+    [prepaidInput]
+  );
+
+  const handleDownloadQuoteTemplate = () => {
+    const tpl = JSON.stringify(generateBlankSupplierQuoteTemplate(), null, 2);
+    const blob = new Blob([tpl], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'plantilla_presupuesto_teleco_b2b.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Plantilla estructurada vacía descargada (sin datos reales ni privados).');
+  };
+
+  const handleImportLocalQuote = () => {
+    setLocalQuoteErrors([]);
+    const parsed = parseStructuredSupplierQuote(localQuoteText);
+    if (!parsed.ok) {
+      setLocalQuoteErrors(parsed.errors);
+      return;
+    }
+    setLocalPrivateQuotes((prev) => [parsed.option, ...prev]);
+    setLocalQuoteText('');
+    onNotify(
+      `Presupuesto «${parsed.option.provider}» añadido SOLO en memoria local.${parsed.warnings.length ? ` Aviso: ${parsed.warnings[0]}` : ''}`
+    );
+  };
 
   const electricityRows = useMemo(() => {
     const vertical = tab === 'luz_30td' ? 'luz_30td' : 'luz_20td';
@@ -135,7 +200,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
           taxInfo,
           isBusiness,
         });
-        return { tariff: t, annual, monthly: annual / 12 };
+        return { tariff: t, annual, tco24: annual * 2, monthly: annual / 12 };
       })
       .sort((a, b) => a.annual - b.annual);
   }, [tariffs, tab, taxInfo, powerKw, kwhMonth, hasSolar, surplusKwhMonth]);
@@ -152,7 +217,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
       .filter((t) => (gasTollFilter === 'TODOS' ? true : t.accessToll === gasTollFilter))
       .map((t) => {
         const annual = estimateGasAnnualEur(t, gasKwhMonth * 12, taxInfo);
-        return { tariff: t, annual, monthly: annual / 12 };
+        return { tariff: t, annual, tco24: annual * 2, monthly: annual / 12 };
       })
       .sort((a, b) => a.annual - b.annual);
   }, [tariffs, taxInfo, gasKwhMonth, gasTollFilter]);
@@ -194,6 +259,10 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
 
   const handleSubmitQuickLead = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!captureEnabled) {
+      onNotify('Captación cerrada en modo demostración. Usa la comparativa anónima sin enviar datos personales.');
+      return;
+    }
     if (!selectedTariffLabel || !leadName.trim() || !leadPhone.trim()) return;
     if (!leadConsentAudit) {
       onNotify('Debes marcar tu consentimiento RGPD expreso para enviar la solicitud.');
@@ -217,19 +286,13 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
           contactPhone: leadPhone.trim(),
           postalCode: taxInfo.postalCode,
           supplyType: selectedTariffLabel.supplyType,
-          cupsOrLine: selectedTariffLabel.isEnterprise
-            ? `${b2bReq.sitesCount} sede(s) · ${b2bReq.mobileLinesCount} línea(s)`
-            : 'Pendiente de factura',
-          currentProvider: currentOperator !== 'Otro' ? currentOperator : 'Por confirmar',
-          targetProvider: selectedTariffLabel.provider,
-          targetTariffName: selectedTariffLabel.name,
           rgpdAuditConsent: leadConsentAudit,
           rgpdGuardianConsent: leadConsentGuardian,
           rgpdCommsConsent: leadConsentComms,
-          consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+          consentPolicyVersion: activePolicyVersion,
+          consentConfirmedAt: new Date().toISOString(),
           sourceChannel: 'comparador',
           collaboratorCode: activeRefCode || undefined,
-          notes: selectedTariffLabel.notes || 'Solicitud enviada desde el Super-Comparador.',
         },
         idemKey
       );
@@ -853,6 +916,24 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                     }
                   />
                 </div>
+                <div className="field">
+                  <label htmlFor="b2b-billing-mode">Modalidad de compromiso</label>
+                  <select
+                    id="b2b-billing-mode"
+                    className="select"
+                    value={b2bReq.billingPeriodMode || 'anual'}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        billingPeriodMode: e.target.value as 'anual' | 'mensual',
+                        noPermanenceOnly: e.target.value === 'mensual',
+                      })
+                    }
+                  >
+                    <option value="anual">Anual 12m (tarifa reducida si aplica)</option>
+                    <option value="mensual">Mensual sin compromiso</option>
+                  </select>
+                </div>
               </div>
               <div className="row-wrap" style={{ marginTop: 12, gap: 16 }}>
                 <label className="checkbox-line" htmlFor="b2b-fixed-ip">
@@ -862,16 +943,31 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                     checked={b2bReq.needsFixedIpOrBackup}
                     onChange={(e) => setB2bReq({ ...b2bReq, needsFixedIpOrBackup: e.target.checked })}
                   />
-                  <span>Requiero IP fija estática y backup 4G/5G con SLA empresarial</span>
+                  <span>Requiero IP fija estática y backup 4G/5G</span>
+                </label>
+                <label className="checkbox-line" htmlFor="b2b-require-sla">
+                  <input
+                    id="b2b-require-sla"
+                    type="checkbox"
+                    checked={Boolean(b2bReq.requireBusinessSlaContract)}
+                    onChange={(e) => setB2bReq({ ...b2bReq, requireBusinessSlaContract: e.target.checked })}
+                  />
+                  <span>Exigir contrato empresarial con SLA (descarta tarifas generales sin SLA)</span>
                 </label>
                 <label className="checkbox-line" htmlFor="b2b-no-perm">
                   <input
                     id="b2b-no-perm"
                     type="checkbox"
                     checked={b2bReq.noPermanenceOnly}
-                    onChange={(e) => setB2bReq({ ...b2bReq, noPermanenceOnly: e.target.checked })}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        noPermanenceOnly: e.target.checked,
+                        billingPeriodMode: e.target.checked ? 'mensual' : 'anual',
+                      })
+                    }
                   />
-                  <span>Solo sin permanencia (aplica tarifa mensual libre si existe)</span>
+                  <span>Solo sin permanencia (tarifa mensual libre)</span>
                 </label>
               </div>
             </fieldset>
@@ -910,7 +1006,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="b2b-ai-minutes">Minutos/mes recepción IA</label>
+                  <label htmlFor="b2b-ai-minutes">Minutos/mes recepción IA (proveedores por min)</label>
                   <input
                     id="b2b-ai-minutes"
                     type="number"
@@ -920,6 +1016,25 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                     value={b2bReq.estimatedAiMinutesMonth}
                     onChange={(e) =>
                       setB2bReq({ ...b2bReq, estimatedAiMinutesMonth: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="b2b-ai-conv-day">Conversaciones/día IA (proveedores por conv.)</label>
+                  <input
+                    id="b2b-ai-conv-day"
+                    type="number"
+                    min={0}
+                    max={500}
+                    className="input tabular"
+                    placeholder="Vacío = pendiente"
+                    value={b2bReq.estimatedAiConversationsPerDay ?? ''}
+                    onChange={(e) =>
+                      setB2bReq({
+                        ...b2bReq,
+                        estimatedAiConversationsPerDay:
+                          e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0),
+                      })
                     }
                   />
                 </div>
@@ -1012,7 +1127,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
               </div>
             </fieldset>
 
-            <div className="row-between">
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 12 }}>
               <div className="row-wrap" style={{ gap: 16 }}>
                 <label className="checkbox-line" htmlFor="b2b-show-pending">
                   <input
@@ -1033,140 +1148,387 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                   <span>Mostrar ejemplos sintéticos editables</span>
                 </label>
               </div>
-              <span className="text-muted">{b2bEvaluations.length} alternativa(s) evaluada(s)</span>
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <button
+                  id="b2b-toggle-local-quote"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowLocalQuotePanel((v) => !v)}
+                >
+                  <FileUp size={15} />
+                  {showLocalQuotePanel ? 'Ocultar importador local' : 'Importar presupuesto local (JSON)'}
+                </button>
+                <button
+                  id="b2b-toggle-prepaid"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowPrepaidPanel((v) => !v)}
+                >
+                  <Wallet size={15} />
+                  {showPrepaidPanel ? 'Ocultar prepago con arrastre' : 'Simulador prepago con arrastre'}
+                </button>
+                <span className="text-muted">{b2bEvaluations.length} alternativa(s)</span>
+              </div>
             </div>
+
+            {showLocalQuotePanel && (
+              <div className="card-stone stack-sm" role="region" aria-label="Importador local de presupuesto estructurado">
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <div className="fw-bold" style={{ fontSize: '0.92rem' }}>
+                      Importador local de presupuesto estructurado (solo memoria del navegador)
+                    </div>
+                    <p className="text-muted" style={{ fontSize: '0.8rem', margin: '2px 0 0' }}>
+                      Descarga la plantilla vacía para futuras respuestas de proveedores. Los importes importados se
+                      comparan en esta sesión sin guardarse en Git, bundle ni servidor.
+                    </p>
+                  </div>
+                  <button
+                    id="b2b-download-quote-template"
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleDownloadQuoteTemplate}
+                  >
+                    <Download size={14} />
+                    Descargar plantilla JSON vacía
+                  </button>
+                </div>
+                <textarea
+                  id="b2b-local-quote-textarea"
+                  className="input mono"
+                  rows={6}
+                  placeholder='Pega aquí tu JSON basado en la plantilla "fe-quote-v1" (sin datos personales reales)...'
+                  value={localQuoteText}
+                  onChange={(e) => setLocalQuoteText(e.target.value)}
+                />
+                {localQuoteErrors.length > 0 && (
+                  <div className="finding-row critical" role="alert">
+                    <div>{localQuoteErrors.join(' · ')}</div>
+                  </div>
+                )}
+                <div className="row-between">
+                  <span className="text-muted" style={{ fontSize: '0.8rem' }}>
+                    Presupuestos locales cargados en sesión: <strong>{localPrivateQuotes.length}</strong>
+                  </span>
+                  <div className="row-wrap" style={{ gap: 8 }}>
+                    {localPrivateQuotes.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setLocalPrivateQuotes([])}
+                      >
+                        Limpiar sesión
+                      </button>
+                    )}
+                    <button
+                      id="b2b-import-local-quote-btn"
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleImportLocalQuote}
+                    >
+                      Añadir a la comparativa local
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showPrepaidPanel && (
+              <div className="card-stone stack-md" role="region" aria-label="Simulador prepago con arrastre de saldo">
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <div className="fw-bold" style={{ fontSize: '0.94rem' }}>
+                      Simulador Prepago con Arrastre (Caja vs Coste Real del Servicio)
+                    </div>
+                    <p className="text-muted" style={{ fontSize: '0.8rem', margin: '2px 0 0' }}>
+                      Separa salida de caja (cuota fija + recargas) del coste real consumido (cuota fija + consumo) y el
+                      saldo vivo acumulado, evitando doble cómputo.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setPrepaidInput(SYNTHETIC_PREPAID_ROLLOVER_EXAMPLE)}
+                  >
+                    Restaurar caso ejemplo (40 € fija)
+                  </button>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="prepaid-fixed">Cuota fija neta (€/mes)</label>
+                    <input
+                      id="prepaid-fixed"
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      className="input tabular"
+                      value={prepaidInput.fixedMonthlyNetEur}
+                      onChange={(e) =>
+                        setPrepaidInput({
+                          ...prepaidInput,
+                          fixedMonthlyNetEur: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="prepaid-m1-topup">Mes 1 · Recarga (€)</label>
+                    <input
+                      id="prepaid-m1-topup"
+                      type="number"
+                      min={0}
+                      className="input tabular"
+                      value={prepaidInput.months[0]?.topUpEur ?? 0}
+                      onChange={(e) => {
+                        const next = [...prepaidInput.months];
+                        next[0] = { ...next[0], topUpEur: Math.max(0, Number(e.target.value) || 0) };
+                        setPrepaidInput({ ...prepaidInput, months: next });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="prepaid-m1-usage">Mes 1 · Consumo (€)</label>
+                    <input
+                      id="prepaid-m1-usage"
+                      type="number"
+                      min={0}
+                      className="input tabular"
+                      value={prepaidInput.months[0]?.usageEur ?? 0}
+                      onChange={(e) => {
+                        const next = [...prepaidInput.months];
+                        next[0] = { ...next[0], usageEur: Math.max(0, Number(e.target.value) || 0) };
+                        setPrepaidInput({ ...prepaidInput, months: next });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="prepaid-m2-topup">Mes 2 · Recarga (€)</label>
+                    <input
+                      id="prepaid-m2-topup"
+                      type="number"
+                      min={0}
+                      className="input tabular"
+                      value={prepaidInput.months[1]?.topUpEur ?? 0}
+                      onChange={(e) => {
+                        const next = [...prepaidInput.months];
+                        next[1] = { ...next[1], topUpEur: Math.max(0, Number(e.target.value) || 0) };
+                        setPrepaidInput({ ...prepaidInput, months: next });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="prepaid-m2-usage">Mes 2 · Consumo (€)</label>
+                    <input
+                      id="prepaid-m2-usage"
+                      type="number"
+                      min={0}
+                      className="input tabular"
+                      value={prepaidInput.months[1]?.usageEur ?? 0}
+                      onChange={(e) => {
+                        const next = [...prepaidInput.months];
+                        next[1] = { ...next[1], usageEur: Math.max(0, Number(e.target.value) || 0) };
+                        setPrepaidInput({ ...prepaidInput, months: next });
+                      }}
+                    />
+                  </div>
+                </div>
+                {prepaidResult.valid && (
+                  <div className="grid-4" style={{ gap: 10 }}>
+                    <div className="card" style={{ padding: 12 }}>
+                      <div className="kpi-label">Caja total</div>
+                      <div className="kpi-value" style={{ fontSize: '1.2rem' }}>
+                        {prepaidResult.totalCashOutflowEur.toFixed(2)} €
+                      </div>
+                      <div className="kpi-sub">Cuota fija + recargas</div>
+                    </div>
+                    <div className="card" style={{ padding: 12 }}>
+                      <div className="kpi-label">Coste real servicio</div>
+                      <div className="kpi-value text-emerald" style={{ fontSize: '1.2rem' }}>
+                        {prepaidResult.totalServiceCostEur.toFixed(2)} €
+                      </div>
+                      <div className="kpi-sub">Sin doble cómputo</div>
+                    </div>
+                    <div className="card" style={{ padding: 12 }}>
+                      <div className="kpi-label">Saldo vivo cierre</div>
+                      <div className="kpi-value" style={{ fontSize: '1.2rem' }}>
+                        {prepaidResult.closingBalanceEur.toFixed(2)} €
+                      </div>
+                      <div className="kpi-sub">Caducado: {prepaidResult.totalExpiredBalanceEur.toFixed(2)} €</div>
+                    </div>
+                    <div className="card" style={{ padding: 12 }}>
+                      <div className="kpi-label">Cuadre contable</div>
+                      <div className="kpi-value" style={{ fontSize: '1.1rem' }}>
+                        {prepaidResult.invariantBalanced ? 'Cuadrado' : 'Revisar'}
+                      </div>
+                      <div className="kpi-sub">
+                        {prepaidResult.isPartialComparison ? 'Comparación parcial' : 'Reglas confirmadas'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Solución y fuente verificada</th>
-                  <th>Red / Perm. / Exclusiones</th>
-                  <th>Desglose neto/mes</th>
-                  <th>Total/mes ({taxInfo.taxName} {Math.round(taxInfo.telecomTaxRate * 100)}%)</th>
-                  <th>Total Año 1</th>
-                  <th>Ahorro anual</th>
-                  <th>Acción</th>
-                </tr>
-              </thead>
-              <tbody>
-                {b2bEvaluations.map((ev) => {
-                  const statusBadge =
-                    ev.verificationStatus === 'verificado_publico'
-                      ? { label: 'Precio público verificado', cls: 'tag-emerald' }
-                      : ev.verificationStatus === 'ejemplo_sintetico'
-                        ? { label: 'Ejemplo sintético', cls: 'tag-amber' }
-                        : { label: 'Presupuesto pendiente', cls: 'tag-neutral' };
-                  return (
-                    <tr key={ev.id}>
-                      <td style={{ minWidth: 260 }}>
-                        <div className="fw-bold">{ev.providersLabel}</div>
-                        <div className="text-muted" style={{ fontSize: '0.82rem' }}>{ev.title}</div>
-                        <div className="row-wrap" style={{ marginTop: 5, gap: 5 }}>
-                          <span className={`tag ${statusBadge.cls}`}>{statusBadge.label}</span>
-                          {ev.isCompositeStack && <span className="tag tag-neutral">Arquitectura modular</span>}
-                          {!ev.meetsAllRequirements && (
-                            <span className="tag tag-terracotta">Cobertura parcial</span>
-                          )}
-                        </div>
-                        <div className="text-muted" style={{ fontSize: '0.74rem', marginTop: 5 }}>
-                          {ev.sourcesSummary.map((src, i) => (
-                            <div key={`${ev.id}-src-${i}`}>
-                              {src.url ? (
-                                <a
-                                  href={src.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{ textDecoration: 'underline', color: 'var(--emerald-dark)' }}
-                                >
-                                  {src.label}
-                                </a>
-                              ) : (
-                                <span>{src.label}</span>
-                              )}{' '}
-                              · <span className="mono">{src.verifiedAt}</span>
+          {b2bEvaluations.length === 0 ? (
+            <div className="finding-row warning">
+              <div>
+                <strong>Sin opciones B2B visibles para estos filtros.</strong> Activa los presupuestos privados
+                pendientes o importa un presupuesto estructurado local para comparar alternativas.
+              </div>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Solución y fuente verificada</th>
+                    <th>Red / Perm. / Datos pendientes</th>
+                    <th>Desglose neto/mes</th>
+                    <th>Total/mes ({taxInfo.taxName} {Math.round(taxInfo.telecomTaxRate * 100)}%)</th>
+                    <th>TCO 12m / 24m</th>
+                    <th>Ahorro anual</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b2bEvaluations.map((ev) => {
+                    const statusBadge =
+                      ev.verificationStatus === 'verificado_publico'
+                        ? { label: 'Precio público verificado', cls: 'tag-emerald' }
+                        : ev.verificationStatus === 'presupuesto_privado_local'
+                          ? { label: 'Presupuesto local', cls: 'tag-emerald' }
+                          : ev.verificationStatus === 'ejemplo_sintetico'
+                            ? { label: 'Ejemplo sintético', cls: 'tag-amber' }
+                            : { label: 'Presupuesto pendiente', cls: 'tag-neutral' };
+                    const precisionBadge =
+                      ev.comparisonPrecision === 'exacto_verificado'
+                        ? { label: 'Exacto', cls: 'tag-emerald' }
+                        : ev.comparisonPrecision === 'estimacion_orientativa'
+                          ? { label: 'Estimación orientativa', cls: 'tag-amber' }
+                          : { label: 'Parcial / Pendiente', cls: 'tag-neutral' };
+                    return (
+                      <tr key={ev.id}>
+                        <td style={{ minWidth: 260 }}>
+                          <div className="fw-bold">{ev.providersLabel}</div>
+                          <div className="text-muted" style={{ fontSize: '0.82rem' }}>{ev.title}</div>
+                          <div className="row-wrap" style={{ marginTop: 5, gap: 5 }}>
+                            <span className={`tag ${statusBadge.cls}`}>{statusBadge.label}</span>
+                            <span className={`tag ${precisionBadge.cls}`}>{precisionBadge.label}</span>
+                            {ev.isCompositeStack && <span className="tag tag-neutral">Arquitectura modular</span>}
+                            {!ev.meetsAllRequirements && (
+                              <span className="tag tag-terracotta">Cobertura parcial</span>
+                            )}
+                          </div>
+                          <div className="text-muted" style={{ fontSize: '0.74rem', marginTop: 5 }}>
+                            {ev.sourcesSummary.map((src, i) => (
+                              <div key={`${ev.id}-src-${i}`}>
+                                {src.url ? (
+                                  <a
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ textDecoration: 'underline', color: 'var(--emerald-dark)' }}
+                                  >
+                                    {src.label}
+                                  </a>
+                                ) : (
+                                  <span>{src.label}</span>
+                                )}{' '}
+                                · <span className="mono">{src.verifiedAt}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                        <td style={{ maxWidth: 280, fontSize: '0.78rem' }}>
+                          <div className="row-wrap" style={{ gap: 4, marginBottom: 4 }}>
+                            {ev.networks.map((net) => (
+                              <span key={net} className="tag tag-neutral">{net}</span>
+                            ))}
+                            <span className="tag tag-neutral">
+                              {ev.permanenceMonths === 0 ? 'Libre (0m)' : `${ev.permanenceMonths}m perm.`}
+                            </span>
+                          </div>
+                          {ev.missingCapabilities.length > 0 && (
+                            <div className="text-terracotta" style={{ marginBottom: 3 }}>
+                              <strong>No cubre:</strong> {ev.missingCapabilities.join(' · ')}
                             </div>
-                          ))}
-                        </div>
-                      </td>
-                      <td style={{ maxWidth: 270, fontSize: '0.78rem' }}>
-                        <div className="row-wrap" style={{ gap: 4, marginBottom: 4 }}>
-                          {ev.networks.map((net) => (
-                            <span key={net} className="tag tag-neutral">{net}</span>
-                          ))}
-                          <span className="tag tag-neutral">
-                            {ev.permanenceMonths === 0 ? 'Libre (0m)' : `${ev.permanenceMonths}m perm.`}
-                          </span>
-                        </div>
-                        {ev.missingCapabilities.length > 0 && (
-                          <div className="text-terracotta" style={{ marginBottom: 3 }}>
-                            <strong>No cubre:</strong> {ev.missingCapabilities.join(' · ')}
-                          </div>
-                        )}
-                        {ev.pendingQuoteReasons.length > 0 && (
-                          <div className="text-terracotta" style={{ marginBottom: 3 }}>
-                            <strong>Sin cotizar:</strong> {ev.pendingQuoteReasons.join(' · ')}
-                          </div>
-                        )}
-                        {ev.exclusions[0] && <div className="text-muted">{ev.exclusions[0]}</div>}
-                      </td>
-                      <td className="tabular" style={{ fontSize: '0.8rem', minWidth: 150 }}>
-                        {ev.canComputeExactCost ? (
-                          <div className="stack-sm" style={{ gap: 2 }}>
-                            <div>Conect.: {ev.connectivityNetMonthlyEur!.toFixed(2)} €</div>
-                            <div>VoIP/Ext.: {ev.pbxAndExtensionsNetMonthlyEur!.toFixed(2)} €</div>
-                            <div>IA/CRM/Grab.: {ev.aiAndCrmNetMonthlyEur!.toFixed(2)} €</div>
-                            <div>Alta única: {ev.setupNetOneTimeEur!.toFixed(2)} €</div>
-                          </div>
-                        ) : (
-                          <span className="text-muted">Pendiente de cotizar</span>
-                        )}
-                      </td>
-                      <td className="tabular fw-bold">
-                        {ev.canComputeExactCost && ev.totalMonthlyWithTaxEur !== null
-                          ? `${ev.totalMonthlyWithTaxEur.toFixed(2)} €`
-                          : '—'}
-                      </td>
-                      <td className="tabular fw-bold text-emerald">
-                        {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null
-                          ? `${ev.year1TotalWithTaxEur.toFixed(0)} €`
-                          : 'Pendiente'}
-                      </td>
-                      <td className="tabular fw-bold">
-                        {!ev.canComputeExactCost ? (
-                          <span className="text-muted">Sin cotización</span>
-                        ) : ev.annualSavingWithTaxEur === null ? (
-                          <span className="text-muted">Sin gasto actual</span>
-                        ) : ev.annualSavingWithTaxEur > 0 ? (
-                          <span className="text-emerald">+{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
-                        ) : (
-                          <span className="text-terracotta">{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
-                        )}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() =>
-                            setSelectedTariffLabel({
-                              provider: ev.providersLabel,
-                              name: ev.title,
-                              supplyType: 'teleco',
-                              isEnterprise: true,
-                              notes: `Teleco B2B (${ev.verificationStatus}): ${b2bReq.sitesCount} sede(s), ${b2bReq.mobileLinesCount} móviles, VoIP=${b2bReq.needsCentralitaVoip ? b2bReq.extensionsCount : 0} ext., IA=${b2bReq.needsAiReception ? b2bReq.estimatedAiMinutesMonth : 0} min.`,
-                            })
-                          }
-                        >
-                          {ev.canComputeExactCost ? 'Solicitar estudio' : 'Pedir presupuesto'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          )}
+                          {ev.pendingQuoteReasons.length > 0 && (
+                            <div className="text-terracotta" style={{ marginBottom: 3 }}>
+                              <strong>Datos pendientes:</strong> {ev.pendingQuoteReasons.join(' · ')}
+                            </div>
+                          )}
+                          {ev.eligibilityWarnings.length > 0 && (
+                            <div className="text-muted" style={{ marginBottom: 3 }}>
+                              <strong>Elegibilidad:</strong> {ev.eligibilityWarnings[0]}
+                            </div>
+                          )}
+                          {ev.exclusions[0] && <div className="text-muted">{ev.exclusions[0]}</div>}
+                        </td>
+                        <td className="tabular" style={{ fontSize: '0.8rem', minWidth: 150 }}>
+                          {ev.canComputeExactCost ? (
+                            <div className="stack-sm" style={{ gap: 2 }}>
+                              <div>Conect.: {ev.connectivityNetMonthlyEur!.toFixed(2)} €</div>
+                              <div>VoIP/Ext.: {ev.pbxAndExtensionsNetMonthlyEur!.toFixed(2)} €</div>
+                              <div>IA/CRM/Grab.: {ev.aiAndCrmNetMonthlyEur!.toFixed(2)} €</div>
+                              <div>Alta única: {ev.setupNetOneTimeEur!.toFixed(2)} €</div>
+                            </div>
+                          ) : (
+                            <span className="text-muted">Pendiente de cotizar</span>
+                          )}
+                        </td>
+                        <td className="tabular fw-bold">
+                          {ev.canComputeExactCost && ev.totalMonthlyWithTaxEur !== null
+                            ? `${ev.totalMonthlyWithTaxEur.toFixed(2)} €`
+                            : '—'}
+                        </td>
+                        <td className="tabular fw-bold text-emerald">
+                          {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null ? (
+                            <>
+                              <div>{ev.year1TotalWithTaxEur.toFixed(0)} € (12m)</div>
+                              <div className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                {(ev.tco24MonthsWithTaxEur ?? ev.year1TotalWithTaxEur * 2).toFixed(0)} € (24m)
+                              </div>
+                            </>
+                          ) : (
+                            'Pendiente'
+                          )}
+                        </td>
+                        <td className="tabular fw-bold">
+                          {!ev.canComputeExactCost ? (
+                            <span className="text-muted">Sin cotización</span>
+                          ) : ev.annualSavingWithTaxEur === null ? (
+                            <span className="text-muted">Sin ahorro concluyente</span>
+                          ) : ev.annualSavingWithTaxEur > 0 ? (
+                            <span className="text-emerald">+{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
+                          ) : (
+                            <span className="text-terracotta">{ev.annualSavingWithTaxEur.toFixed(0)} €</span>
+                          )}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() =>
+                              setSelectedTariffLabel({
+                                provider: ev.providersLabel,
+                                name: ev.title,
+                                supplyType: 'teleco',
+                                isEnterprise: true,
+                              })
+                            }
+                          >
+                            {ev.canComputeExactCost ? 'Solicitar estudio' : 'Pedir presupuesto'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -1339,7 +1701,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         </div>
       )}
 
-      {/* Modal de solicitud con consentimientos RGPD granulares desmarcados por defecto */}
+      {/* Modal de solicitud con aviso de modo demo cerrado o consentimiento RGPD granular */}
       {selectedTariffLabel && (
         <div
           role="dialog"
@@ -1355,58 +1717,91 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
             padding: 16,
           }}
         >
-          <form className="card-elevated stack-md" style={{ width: '100%', maxWidth: 480 }} onSubmit={handleSubmitQuickLead}>
-            <h3 id="lead-modal-title">Solicitar estudio de {selectedTariffLabel.provider}</h3>
-            <p className="text-muted">{selectedTariffLabel.name} · CP {taxInfo.postalCode} ({taxInfo.province})</p>
-            <div className="field">
-              <label htmlFor="lead-modal-name">Nombre o empresa *</label>
-              <input id="lead-modal-name" className="input" required value={leadName} onChange={(e) => setLeadName(e.target.value)} />
-            </div>
-            <div className="field">
-              <label htmlFor="lead-modal-phone">Teléfono / WhatsApp *</label>
-              <input id="lead-modal-phone" className="input" required value={leadPhone} onChange={(e) => setLeadPhone(e.target.value)} />
-            </div>
-            <div className="stack-xs" style={{ fontSize: '0.82rem' }}>
-              <label className="checkbox-line">
-                <input
-                  id="lead-modal-consent-audit"
-                  type="checkbox"
-                  checked={leadConsentAudit}
-                  onChange={(e) => setLeadConsentAudit(e.target.checked)}
-                />
-                <span>
-                  Consiento el tratamiento de mis datos conforme a la política RGPD ({BRAND_CONFIG.consentPolicyVersion})
-                  para realizar este estudio sin compromiso. *
+          {!captureEnabled ? (
+            <div className="card-elevated stack-md" style={{ width: '100%', maxWidth: 500 }}>
+              <h3 id="lead-modal-title">Captación cerrada en modo demostración</h3>
+              <p className="text-secondary" style={{ fontSize: '0.88rem', margin: 0 }}>
+                Has consultado <strong>{selectedTariffLabel.provider}</strong> ({selectedTariffLabel.name}) para CP{' '}
+                {taxInfo.postalCode} ({taxInfo.province}). El envío de datos personales está desactivado en este entorno
+                hasta completar PostgreSQL durable, identidad OIDC, copias verificadas y textos legales aprobados.
+              </p>
+              {readiness?.reasons && readiness.reasons.length > 0 && (
+                <div className="card-stone" style={{ fontSize: '0.8rem' }}>
+                  <ul style={{ margin: '0 0 0 18px', padding: 0 }}>
+                    {readiness.reasons.map((r, i) => (
+                      <li key={`modal-readiness-${i}`}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="row-between">
+                <span className="text-muted" style={{ fontSize: '0.8rem' }}>
+                  Comparativa anónima 100% operativa.
                 </span>
-              </label>
-              <label className="checkbox-line">
-                <input
-                  id="lead-modal-consent-guardian"
-                  type="checkbox"
-                  checked={leadConsentGuardian}
-                  onChange={(e) => setLeadConsentGuardian(e.target.checked)}
-                />
-                <span>Deseo recibir aviso opcional antes de fin de permanencia o promoción (revocable).</span>
-              </label>
-              <label className="checkbox-line">
-                <input
-                  id="lead-modal-consent-comms"
-                  type="checkbox"
-                  checked={leadConsentComms}
-                  onChange={(e) => setLeadConsentComms(e.target.checked)}
-                />
-                <span>Acepto comunicaciones informativas opcionales por correo/mensajería.</span>
-              </label>
+                <button
+                  id="lead-modal-close-demo"
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setSelectedTariffLabel(null)}
+                >
+                  Entendido
+                </button>
+              </div>
             </div>
-            <div className="row-between">
-              <button type="button" className="btn btn-ghost" onClick={() => setSelectedTariffLabel(null)}>
-                Cancelar
-              </button>
-              <button id="lead-modal-submit" type="submit" className="btn btn-primary" disabled={submittingLead || !leadConsentAudit}>
-                {submittingLead ? 'Enviando...' : 'Confirmar solicitud'}
-              </button>
-            </div>
-          </form>
+          ) : (
+            <form className="card-elevated stack-md" style={{ width: '100%', maxWidth: 480 }} onSubmit={handleSubmitQuickLead}>
+              <h3 id="lead-modal-title">Solicitar estudio de {selectedTariffLabel.provider}</h3>
+              <p className="text-muted">{selectedTariffLabel.name} · CP {taxInfo.postalCode} ({taxInfo.province})</p>
+              <div className="field">
+                <label htmlFor="lead-modal-name">Nombre o empresa *</label>
+                <input id="lead-modal-name" className="input" required value={leadName} onChange={(e) => setLeadName(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="lead-modal-phone">Teléfono / WhatsApp *</label>
+                <input id="lead-modal-phone" className="input" required value={leadPhone} onChange={(e) => setLeadPhone(e.target.value)} />
+              </div>
+              <div className="stack-xs" style={{ fontSize: '0.82rem' }}>
+                <label className="checkbox-line">
+                  <input
+                    id="lead-modal-consent-audit"
+                    type="checkbox"
+                    checked={leadConsentAudit}
+                    onChange={(e) => setLeadConsentAudit(e.target.checked)}
+                  />
+                  <span>
+                    Consiento el tratamiento de mis datos conforme a la política RGPD ({activePolicyVersion})
+                    para realizar este estudio sin compromiso. *
+                  </span>
+                </label>
+                <label className="checkbox-line">
+                  <input
+                    id="lead-modal-consent-guardian"
+                    type="checkbox"
+                    checked={leadConsentGuardian}
+                    onChange={(e) => setLeadConsentGuardian(e.target.checked)}
+                  />
+                  <span>Deseo recibir aviso opcional antes de fin de permanencia o promoción (revocable).</span>
+                </label>
+                <label className="checkbox-line">
+                  <input
+                    id="lead-modal-consent-comms"
+                    type="checkbox"
+                    checked={leadConsentComms}
+                    onChange={(e) => setLeadConsentComms(e.target.checked)}
+                  />
+                  <span>Acepto comunicaciones informativas opcionales por correo/mensajería.</span>
+                </label>
+              </div>
+              <div className="row-between">
+                <button type="button" className="btn btn-ghost" onClick={() => setSelectedTariffLabel(null)}>
+                  Cancelar
+                </button>
+                <button id="lead-modal-submit" type="submit" className="btn btn-primary" disabled={submittingLead || !leadConsentAudit}>
+                  {submittingLead ? 'Enviando...' : 'Confirmar solicitud'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
     </div>

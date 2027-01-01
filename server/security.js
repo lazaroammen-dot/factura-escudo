@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 /**
  * Middleware de cabeceras de seguridad HTTP (CSP, anti-clickjacking, Referrer-Policy,
  * no-cache en APIs privadas y X-Robots-Tag noindex en APIs).
@@ -34,8 +36,7 @@ export function securityHeadersMiddleware(req, res, next) {
         req.path === '/api/tariffs' ||
         req.path === '/api/public/b2b-telecom-catalog' ||
         req.path === '/api/b2b-telecom-catalog' ||
-        req.path === '/api/pvpc-today' ||
-        req.path === '/api/health');
+        req.path === '/api/pvpc-today');
     if (isPublicRead) {
       res.setHeader('Cache-Control', 'public, max-age=60');
     } else {
@@ -49,43 +50,39 @@ export function securityHeadersMiddleware(req, res, next) {
   next();
 }
 
+export function extractClientIp(req) {
+  return (
+    String(req.headers['x-forwarded-for'] || '')
+      .split(',')[0]
+      .trim() ||
+    req.socket?.remoteAddress ||
+    'unknown'
+  );
+}
+
 /**
- * Rate limiter por IP y bucket de ruta (en memoria por instancia).
+ * Rate limiter distribuido respaldado por el repositorio (PostgreSQL en producción,
+ * SQLite en fixture/tests). Nunca depende solo de memoria local por instancia.
  */
-export function createRateLimiter({ windowMs, maxRequests, keyPrefix = 'rl' }) {
-  const buckets = new Map();
-
-  return (req, res, next) => {
-    const ip =
-      String(req.headers['x-forwarded-for'] || '')
-        .split(',')[0]
-        .trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
+export function createDistributedRateLimiter({ repo, windowMs, maxRequests, keyPrefix = 'rl' }) {
+  return async (req, res, next) => {
+    const ip = extractClientIp(req);
     const key = `${keyPrefix}:${ip}`;
-    const now = Date.now();
-    const record = buckets.get(key);
-
-    if (!record || now > record.resetAt) {
-      buckets.set(key, { count: 1, resetAt: now + windowMs });
-      if (buckets.size > 5000) {
-        for (const [k, v] of buckets.entries()) {
-          if (now > v.resetAt) buckets.delete(k);
-        }
+    try {
+      const verdict = await repo.consumeRateLimit(key, windowMs, maxRequests);
+      if (!verdict.allowed) {
+        res.setHeader('Retry-After', String(verdict.retryAfterSec));
+        res.status(429).json({ error: 'Demasiadas solicitudes. Inténtalo de nuevo más tarde.' });
+        return;
       }
       next();
-      return;
+    } catch {
+      // Si el almacenamiento de rate-limit falla, no abrir paso silenciosamente en rutas sensibles
+      res.status(503).json({
+        code: 'RATE_LIMIT_STORAGE_UNAVAILABLE',
+        error: 'Servicio temporalmente no disponible. Inténtalo más tarde.',
+      });
     }
-
-    if (record.count >= maxRequests) {
-      const retrySec = Math.max(1, Math.ceil((record.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retrySec));
-      res.status(429).json({ error: 'Demasiadas solicitudes. Inténtalo de nuevo más tarde.' });
-      return;
-    }
-
-    record.count += 1;
-    next();
   };
 }
 
@@ -95,9 +92,13 @@ export function createRateLimiter({ windowMs, maxRequests, keyPrefix = 'rl' }) {
  */
 export function sanitizePublicTariff(t) {
   if (!t || typeof t !== 'object') return null;
+  if (t.isPrivateOffer === true) return null;
   const {
     estimatedChannelCommissionEur: _c,
     clawbackMonths: _cb,
+    partnerMarginEur: _pm,
+    internalNotes: _in,
+    isPrivateOffer: _po,
     ...publicFields
   } = t;
   return publicFields;
@@ -105,13 +106,19 @@ export function sanitizePublicTariff(t) {
 
 /**
  * Whitelist estricta para el catálogo público de Telecomunicaciones Empresariales.
- * Elimina comisiones internas y ventanas de clawback.
+ * Elimina comisiones internas, ventanas de clawback y ofertas privadas.
  */
 export function sanitizePublicEnterpriseTelecom(item) {
   if (!item || typeof item !== 'object') return null;
+  if (item.isPrivateOffer === true || item.verificationStatus === 'presupuesto_privado_partner') {
+    return null;
+  }
   const {
     estimatedChannelCommissionEur: _c,
     clawbackMonths: _cb,
+    partnerMarginEur: _pm,
+    internalNotes: _in,
+    isPrivateOffer: _po,
     ...publicFields
   } = item;
   return publicFields;
@@ -125,4 +132,17 @@ export function isValidPhone(phone) {
   if (typeof phone !== 'string') return false;
   const digits = phone.replace(/[^\d]/g, '');
   return digits.length >= 9 && digits.length <= 15;
+}
+
+export function isValidEmail(email) {
+  return typeof email === 'string' && email.length <= 160 && EMAIL_REGEX.test(email.trim());
+}
+
+export function isRecentIsoTimestamp(isoStr, maxAgeMinutes = 120) {
+  if (typeof isoStr !== 'string') return false;
+  const parsed = Date.parse(isoStr);
+  if (!Number.isFinite(parsed)) return false;
+  const now = Date.now();
+  const maxAgeMs = maxAgeMinutes * 60 * 1000;
+  return parsed <= now + 5 * 60 * 1000 && parsed >= now - maxAgeMs;
 }

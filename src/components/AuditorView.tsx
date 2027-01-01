@@ -31,6 +31,7 @@ import {
   B2BTelecomRequirements,
   EnterpriseTelecomOption,
   Expediente,
+  ReadinessState,
 } from '../types/domain';
 
 const ALL_SAMPLE_INVOICES = [...SAMPLE_INVOICES, ...B2B_TELECOM_SAMPLE_INVOICES];
@@ -43,6 +44,7 @@ interface AuditorViewProps {
   whatsappNumber: string;
   activeRefCode?: string | null;
   isAuthenticated?: boolean;
+  readiness?: ReadinessState | null;
   initialSampleId?: string | null;
   initialStudyInput?: AuditInput | null;
   onConsumeInitialSample: () => void;
@@ -60,6 +62,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   whatsappNumber,
   activeRefCode,
   isAuthenticated = false,
+  readiness = null,
   initialSampleId,
   initialStudyInput,
   onConsumeInitialSample,
@@ -68,6 +71,9 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   onB2BInvoiceAdded,
   onNotify,
 }) => {
+  const captureEnabled = Boolean(readiness?.captureEnabled);
+  const pdfUploadEnabled = Boolean(readiness?.pdfUploadEnabled);
+  const activePolicyVersion = readiness?.activeConsentPolicyVersion || BRAND_CONFIG.consentPolicyVersion;
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -149,11 +155,18 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           }
         }
         setErrorMsg(
-          'No se detectó un código QR oficial de la CNMC en la imagen. No disponemos de OCR automático fiable para fotos sin QR: sube el PDF digital original de tu factura, pega la URL del QR o introduce los datos manualmente.'
+          'No se detectó un código QR oficial de la CNMC en la imagen. No disponemos de OCR automático fiable para fotos sin QR: escanea el QR oficial o introduce los datos manualmente.'
         );
         return;
       }
-      // 2) PDF digital: enviar al extractor stateless del servidor (sin guardar el archivo)
+      // 2) En modo demostración cerrado, NINGÚN PDF real sale del navegador hacia el backend
+      if (!pdfUploadEnabled) {
+        setErrorMsg(
+          'Modo demostración cerrado: por privacidad, las facturas PDF reales no se envían al servidor en este entorno. Usa el QR CNMC local, un CSV Datadis local, los ejemplos sintéticos o la entrada manual anónima.'
+        );
+        return;
+      }
+      // 3) PDF digital en producción habilitada: enviar al extractor stateless del servidor
       const res = await api.parsePdfInvoice(file);
       runAnalysis(res.input);
       if (res.isScannedPdf) {
@@ -164,7 +177,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
         onNotify(`Factura «${file.name}» extraída correctamente.`);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No pudimos leer el archivo. Sube el PDF digital original o pega el QR CNMC.');
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos leer el archivo. Usa el QR CNMC local o la entrada manual anónima.');
     } finally {
       setBusy(false);
     }
@@ -243,6 +256,12 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
   const handleSaveExpediente = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!result) return;
+    if (!isAuthenticated && !captureEnabled) {
+      setErrorMsg(
+        'Captación cerrada en modo demostración. Ningún dato personal se envía ni se guarda en este entorno.'
+      );
+      return;
+    }
     if (!rgpdAudit) {
       setErrorMsg('Debes marcar expresamente el consentimiento RGPD de estudio precontractual.');
       return;
@@ -283,7 +302,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             rgpdAuditConsent: rgpdAudit,
             rgpdGuardianConsent: rgpdGuardian,
             rgpdCommsConsent: rgpdComms,
-            consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+            consentPolicyVersion: activePolicyVersion,
             sourceChannel: 'web_auditor',
             collaboratorCode: activeRefCode || undefined,
             notes: `Auditoría ${result.id} (${result.input.source}).`,
@@ -293,6 +312,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
         onExpedienteCreated(created);
         onNotify(`Expediente ${created.id} registrado.`);
       } else {
+        // Minimización estricta en lead público: sin CUPS ni notas libres
         const receipt = await api.createPublicLead(
           {
             clientName: clientName.trim(),
@@ -301,17 +321,13 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             contactEmail: contactEmail.trim() || undefined,
             postalCode: result.taxInfo.postalCode,
             supplyType: result.input.supplyType,
-            cupsOrLine: result.input.cups || 'Pendiente',
-            currentProvider: result.input.provider,
-            targetProvider: selectedRec?.provider || 'Pendiente de cotización',
-            targetTariffName: selectedRec?.name || 'Estudio técnico solicitado',
             rgpdAuditConsent: rgpdAudit,
             rgpdGuardianConsent: rgpdGuardian,
             rgpdCommsConsent: rgpdComms,
-            consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+            consentPolicyVersion: activePolicyVersion,
+            consentConfirmedAt: new Date().toISOString(),
             sourceChannel: 'web_auditor',
             collaboratorCode: activeRefCode || undefined,
-            notes: `Auditoría ${result.id} (${result.input.source}).`,
           },
           idemKey
         );
@@ -330,6 +346,29 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
     }
   };
 
+  const handleStartManualAnonymous = () => {
+    const baseManual: AuditInput = {
+      source: 'manual',
+      segment: 'hogar',
+      supplyType: 'luz_20td',
+      provider: 'Tarifa actual (entrada manual)',
+      postalCode: '28010',
+      billingDays: 30,
+      powerP1Kw: 4.6,
+      powerP2Kw: 4.6,
+      kwhP1: 85,
+      kwhP2: 75,
+      kwhP3: 130,
+      hasMeasuredMaximeter: false,
+      currentTotalEurPeriod: 78,
+    };
+    runAnalysis(baseManual);
+    setShowLiveEditor(true);
+    onNotify('Entrada manual anónima lista: ajusta tus kWh, potencia e importe sin enviar datos personales.');
+  };
+
+  const currentStep = !result ? 1 : showLiveEditor || result.honestAdvice === 'REQUIERE_CONFIRMACION_DATOS' ? 2 : 3;
+
   const whatsappAuditText = result
     ? `Hola ${BRAND_CONFIG.name}, he auditado mi factura (${result.input.supplyType}, CP ${result.taxInfo.postalCode}). Gasto anual est.: ${result.normalizedAnnualCurrentEur.toFixed(0)} €. ¿Podemos revisarla?`
     : '';
@@ -339,22 +378,58 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
     <div className="container section">
       <div className="section-header no-print">
         <div>
-          <span className="section-eyebrow">Auditoría Zero-Gate · Transparencia de Extracción</span>
+          <span className="section-eyebrow">Auditoría Zero-Gate · Flujo por pasos anónimo</span>
           <h1>Diagnóstico de tu factura sin registro previo</h1>
           <p className="section-lead">
-            Escanea el código QR oficial CNMC o una curva CSV Datadis (procesamiento 100% local en tu navegador),
-            o sube tu PDF digital original. Si algún campo indispensable falta, te pedimos confirmarlo sin inventar ahorros.
+            Escanea el código QR oficial CNMC o una curva CSV Datadis (100% local en tu navegador), prueba ejemplos
+            sintéticos o introduce los datos manualmente. Si falta algún dato indispensable, te pedimos confirmarlo sin
+            inventar ahorros.
           </p>
         </div>
       </div>
+
+      {/* Indicador accesible de pasos (móvil y escritorio) */}
+      <nav aria-label="Pasos de auditoría" className="card-stone no-print" style={{ marginBottom: 20, padding: '10px 14px' }}>
+        <ol
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 12,
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            fontSize: '0.84rem',
+          }}
+        >
+          <li style={{ fontWeight: currentStep === 1 ? 700 : 500, color: currentStep >= 1 ? 'var(--emerald-dark)' : 'var(--text-muted)' }}>
+            1. Origen de datos (local/anónimo)
+          </li>
+          <li aria-hidden="true" className="text-muted">→</li>
+          <li style={{ fontWeight: currentStep === 2 ? 700 : 500, color: currentStep >= 2 ? 'var(--emerald-dark)' : 'var(--text-muted)' }}>
+            2. Confirmación y datos pendientes
+          </li>
+          <li aria-hidden="true" className="text-muted">→</li>
+          <li style={{ fontWeight: currentStep === 3 ? 700 : 500, color: currentStep === 3 ? 'var(--emerald-dark)' : 'var(--text-muted)' }}>
+            3. Comparativa TCO 12m/24m y propuesta PDF
+          </li>
+        </ol>
+      </nav>
 
       {/* ENTRADA: SUBIDA + QR + CASOS DE PRUEBA */}
       <div className="grid-2 no-print" style={{ marginBottom: 26 }}>
         <div className="card stack-md">
           <div
             id="auditor-dropzone"
+            role="button"
+            tabIndex={0}
             className={`dropzone ${dragging ? 'dragging' : ''}`}
             onClick={() => fileRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileRef.current?.click();
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setDragging(true);
@@ -371,7 +446,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               ref={fileRef}
               id="auditor-file-input"
               type="file"
-              accept=".pdf,.csv,text/csv,image/*"
+              accept={pdfUploadEnabled ? '.pdf,.csv,text/csv,image/*' : '.csv,text/csv,image/*'}
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -379,18 +454,32 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               }}
             />
             <FileUp size={32} className="text-emerald" style={{ marginBottom: 10 }} />
-            <h3>{busy ? 'Analizando documento...' : 'Arrastra tu factura (PDF digital, foto con QR CNMC o CSV Datadis)'}</h3>
+            <h3>
+              {busy
+                ? 'Analizando documento...'
+                : pdfUploadEnabled
+                  ? 'Arrastra tu factura (PDF digital, foto con QR CNMC o CSV Datadis)'
+                  : 'Carga local: foto con QR CNMC o curva CSV Datadis (sin subir PDFs al servidor)'}
+            </h3>
             <p className="text-muted" style={{ marginTop: 6 }}>
-              <strong>Privacidad previa a la carga:</strong> QR CNMC y CSV Datadis se procesan localmente en tu navegador.
-              Los PDFs digitales se analizan temporalmente en memoria del servidor (máx. 5 MB) y se descartan al instante
-              sin guardarse en disco. No disponemos de OCR automático para imágenes sin QR.
+              {pdfUploadEnabled ? (
+                <>
+                  <strong>Privacidad previa a la carga:</strong> QR CNMC y CSV Datadis se procesan localmente en tu navegador.
+                  Los PDFs digitales se analizan en memoria del servidor (máx. 5 MB) y se descartan al instante sin guardarse.
+                </>
+              ) : (
+                <>
+                  <strong>Modo demostración cerrado:</strong> Ningún PDF real sale de tu navegador ni se envía al backend.
+                  Usa QR CNMC local, CSV Datadis local, los ejemplos sintéticos o la entrada manual anónima.
+                </>
+              )}
             </p>
           </div>
 
           <div className="stack-sm">
             <label htmlFor="qr-url-input" className="text-secondary fw-bold" style={{ fontSize: '0.84rem' }}>
               <QrCode size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              ¿Tienes la URL del QR oficial CNMC o quieres probar una curva horaria?
+              ¿Tienes la URL del QR oficial CNMC o prefieres entrada manual anónima?
             </label>
             <div className="row-wrap">
               <input
@@ -435,6 +524,15 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               >
                 <Activity size={14} />
                 Probar curva CSV Datadis (720h)
+              </button>
+              <button
+                id="aud-manual-anonymous-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleStartManualAnonymous}
+              >
+                <SlidersHorizontal size={14} />
+                Entrada manual anónima
               </button>
             </div>
           </div>
@@ -1194,7 +1292,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                       <th>Compañía y tarifa</th>
                       <th>Estado / Fuente</th>
                       <th>Est. / mes ({result.taxInfo.taxName})</th>
-                      <th>Est. Año 1</th>
+                      <th>TCO 12m / 24m</th>
                       <th>Ahorro / año</th>
                     </tr>
                   </thead>
@@ -1209,13 +1307,20 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                                   Parcial: {ev.missingCapabilities.join(' · ')}
                                 </div>
                               )}
+                              {ev.pendingQuoteReasons.length > 0 && (
+                                <div style={{ fontSize: '0.72rem', color: '#9a3412' }}>
+                                  Pendiente: {ev.pendingQuoteReasons.join(' · ')}
+                                </div>
+                              )}
                             </td>
                             <td style={{ fontSize: '0.74rem' }}>
                               {ev.verificationStatus === 'verificado_publico'
                                 ? 'Precio público verificado'
-                                : ev.verificationStatus === 'ejemplo_sintetico'
-                                  ? 'Ejemplo sintético'
-                                  : 'Presupuesto pendiente'}
+                                : ev.verificationStatus === 'presupuesto_privado_local'
+                                  ? 'Presupuesto local'
+                                  : ev.verificationStatus === 'ejemplo_sintetico'
+                                    ? 'Ejemplo sintético'
+                                    : 'Presupuesto pendiente'}
                               {ev.sourcesSummary[0] ? ` (${ev.sourcesSummary[0].verifiedAt})` : ''}
                             </td>
                             <td className="tabular">
@@ -1225,7 +1330,7 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                             </td>
                             <td className="tabular">
                               {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null
-                                ? `${ev.year1TotalWithTaxEur.toFixed(0)} €`
+                                ? `${ev.year1TotalWithTaxEur.toFixed(0)} € / ${(ev.tco24MonthsWithTaxEur ?? ev.year1TotalWithTaxEur * 2).toFixed(0)} €`
                                 : 'Pendiente'}
                             </td>
                             <td className="tabular fw-bold">
@@ -1248,7 +1353,9 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                               {rec.isReferenceNoCommission ? 'Referencia sin comisión' : (rec.badge || 'Oferta canal')}
                             </td>
                             <td className="tabular">{rec.estimatedMonthlyCostEur.toFixed(2)} €</td>
-                            <td className="tabular">{rec.estimatedAnnualCostEur.toFixed(0)} €</td>
+                            <td className="tabular">
+                              {rec.estimatedAnnualCostEur.toFixed(0)} € / {(rec.estimated24MonthsCostEur ?? rec.estimatedAnnualCostEur * 2).toFixed(0)} €
+                            </td>
                             <td className="tabular fw-bold">
                               {rec.estimatedAnnualSavingEur > 0 ? `+${rec.estimatedAnnualSavingEur.toFixed(0)} €` : '0 €'}
                             </td>
@@ -1261,10 +1368,10 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
 
             <div className="proposal-legal-foot">
               <span>
-                © 2026 {BRAND_CONFIG.name} · {BRAND_CONFIG.legalEntity} · {BRAND_CONFIG.address}
+                © 2027 {BRAND_CONFIG.name} · {BRAND_CONFIG.legalEntity} · {BRAND_CONFIG.address}
               </span>
               <span>
-                Estudio orientativo basado en datos aportados y tarifas vigentes; no vinculante ni constituye cesión de datos.
+                Estudio orientativo basado en datos aportados y tarifas vigentes; sin PII en URL ni cesión automática de datos.
               </span>
             </div>
           </section>
@@ -1298,8 +1405,25 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
               <p className="text-secondary">{result.honestReason}</p>
               <span className="text-muted">{result.extractedNotice}</span>
             </div>
-            <div className="tag tag-neutral" style={{ flexShrink: 0 }}>
-              {result.taxInfo.province} · {result.taxInfo.taxName}
+            <div className="row-wrap" style={{ gap: 6, flexShrink: 0 }}>
+              <span
+                className={`tag ${
+                  result.honestAdvice === 'REQUIERE_CONFIRMACION_DATOS'
+                    ? 'tag-terracotta'
+                    : result.input.source === 'qr_cnmc' || result.input.source === 'manual'
+                      ? 'tag-emerald'
+                      : 'tag-amber'
+                }`}
+              >
+                {result.honestAdvice === 'REQUIERE_CONFIRMACION_DATOS'
+                  ? 'Datos pendientes'
+                  : result.input.source === 'qr_cnmc' || result.input.source === 'manual'
+                    ? 'Cálculo exacto'
+                    : 'Estimación orientativa'}
+              </span>
+              <span className="tag tag-neutral">
+                {result.taxInfo.province} · {result.taxInfo.taxName}
+              </span>
             </div>
           </div>
 
@@ -1359,56 +1483,70 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
           <div className="card stack-md no-print">
             <div className="row-between">
               <h3>Ranking transparente según tu consumo real</h3>
-              <span className="text-muted">Ordenado por coste anual total con impuestos</span>
+              <span className="text-muted">Ordenado por coste anual total con impuestos (TCO 12m y 24m)</span>
             </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Elegir</th>
-                    <th>Compañía y tarifa</th>
-                    <th>Condición</th>
-                    <th>Estimado / mes</th>
-                    <th>Estimado / año</th>
-                    <th>Ahorro anual</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.recommendations.map((rec) => {
-                    const isSel = selectedRec?.tariffId === rec.tariffId;
-                    return (
-                      <tr key={rec.tariffId}>
-                        <td>
-                          <input
-                            type="radio"
-                            name="selected-rec"
-                            checked={isSel}
-                            onChange={() => setSelectedRec(rec)}
-                            aria-label={`Seleccionar ${rec.provider} ${rec.name}`}
-                          />
-                        </td>
-                        <td>
-                          <div className="fw-bold">{rec.provider}</div>
-                          <div className="text-muted">{rec.name}</div>
-                        </td>
-                        <td>
-                          <span className={`tag ${rec.isReferenceNoCommission ? 'tag-emerald' : 'tag-neutral'}`}>
-                            {rec.isReferenceNoCommission ? 'Referencia sin comisión' : rec.badge}
-                          </span>
-                        </td>
-                        <td className="tabular fw-bold">{rec.estimatedMonthlyCostEur.toFixed(2)} €</td>
-                        <td className="tabular">{rec.estimatedAnnualCostEur.toFixed(0)} €</td>
-                        <td className="tabular">
-                          <span className={rec.estimatedAnnualSavingEur >= honestyThreshold ? 'text-emerald fw-bold' : 'text-muted'}>
-                            {rec.estimatedAnnualSavingEur > 0 ? `+${rec.estimatedAnnualSavingEur.toFixed(0)} €` : '0 €'}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {result.recommendations.length === 0 ? (
+              <div className="finding-row warning">
+                <div>
+                  <strong>Sin ofertas compatibles para este perfil o código postal.</strong> Ajusta los datos confirmados
+                  o solicita una revisión técnica personalizada.
+                </div>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Elegir</th>
+                      <th>Compañía y tarifa</th>
+                      <th>Condición</th>
+                      <th>Estimado / mes</th>
+                      <th>TCO 12m / 24m</th>
+                      <th>Ahorro anual</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.recommendations.map((rec) => {
+                      const isSel = selectedRec?.tariffId === rec.tariffId;
+                      return (
+                        <tr key={rec.tariffId}>
+                          <td>
+                            <input
+                              type="radio"
+                              name="selected-rec"
+                              checked={isSel}
+                              onChange={() => setSelectedRec(rec)}
+                              aria-label={`Seleccionar ${rec.provider} ${rec.name}`}
+                            />
+                          </td>
+                          <td>
+                            <div className="fw-bold">{rec.provider}</div>
+                            <div className="text-muted">{rec.name}</div>
+                          </td>
+                          <td>
+                            <span className={`tag ${rec.isReferenceNoCommission ? 'tag-emerald' : 'tag-neutral'}`}>
+                              {rec.isReferenceNoCommission ? 'Referencia sin comisión' : rec.badge}
+                            </span>
+                          </td>
+                          <td className="tabular fw-bold">{rec.estimatedMonthlyCostEur.toFixed(2)} €</td>
+                          <td className="tabular">
+                            <div>{rec.estimatedAnnualCostEur.toFixed(0)} € (12m)</div>
+                            <div className="text-muted" style={{ fontSize: '0.76rem' }}>
+                              {(rec.estimated24MonthsCostEur ?? rec.estimatedAnnualCostEur * 2).toFixed(0)} € (24m)
+                            </div>
+                          </td>
+                          <td className="tabular">
+                            <span className={rec.estimatedAnnualSavingEur >= honestyThreshold ? 'text-emerald fw-bold' : 'text-muted'}>
+                              {rec.estimatedAnnualSavingEur > 0 ? `+${rec.estimatedAnnualSavingEur.toFixed(0)} €` : '0 €'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {result.b2bTelecomEvaluations && (
@@ -1429,10 +1567,10 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                   <thead>
                     <tr>
                       <th>Solución y fuente</th>
-                      <th>Estado / Cobertura</th>
+                      <th>Estado / Pendientes</th>
                       <th>Neto/mes (Conect. / VoIP / IA / Alta)</th>
                       <th>Total/mes ({result.taxInfo.taxName})</th>
-                      <th>Año 1</th>
+                      <th>TCO 12m / 24m</th>
                       <th>Ahorro anual</th>
                     </tr>
                   </thead>
@@ -1441,9 +1579,11 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                       const badge =
                         ev.verificationStatus === 'verificado_publico'
                           ? { label: 'Precio público verificado', cls: 'tag-emerald' }
-                          : ev.verificationStatus === 'ejemplo_sintetico'
-                            ? { label: 'Ejemplo sintético', cls: 'tag-amber' }
-                            : { label: 'Presupuesto pendiente', cls: 'tag-neutral' };
+                          : ev.verificationStatus === 'presupuesto_privado_local'
+                            ? { label: 'Presupuesto local', cls: 'tag-emerald' }
+                            : ev.verificationStatus === 'ejemplo_sintetico'
+                              ? { label: 'Ejemplo sintético', cls: 'tag-amber' }
+                              : { label: 'Presupuesto pendiente', cls: 'tag-neutral' };
                       return (
                         <tr key={`aud-b2b-${ev.id}`}>
                           <td style={{ minWidth: 230 }}>
@@ -1503,9 +1643,16 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
                               : '—'}
                           </td>
                           <td className="tabular fw-bold text-emerald">
-                            {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null
-                              ? `${ev.year1TotalWithTaxEur.toFixed(0)} €`
-                              : 'Pendiente'}
+                            {ev.canComputeExactCost && ev.year1TotalWithTaxEur !== null ? (
+                              <>
+                                <div>{ev.year1TotalWithTaxEur.toFixed(0)} € (12m)</div>
+                                <div className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                  {(ev.tco24MonthsWithTaxEur ?? ev.year1TotalWithTaxEur * 2).toFixed(0)} € (24m)
+                                </div>
+                              </>
+                            ) : (
+                              'Pendiente'
+                            )}
                           </td>
                           <td className="tabular fw-bold">
                             {!ev.canComputeExactCost
@@ -1525,70 +1672,101 @@ export const AuditorView: React.FC<AuditorViewProps> = ({
             </div>
           )}
 
-          {/* Bloque de acción posterior: WhatsApp + Registrar Expediente + Volcar a B2B */}
+          {/* Bloque de acción posterior: WhatsApp + Registrar Expediente (cerrado en demo) + Volcar a B2B */}
           <div className="grid-2 no-print">
-            <form className="card stack-md" onSubmit={handleSaveExpediente}>
-              <div>
-                <span className="section-eyebrow">Paso opcional · Tramitación o Guardián</span>
-                <h3>Guardar y derivar expediente al Panel Partner</h3>
-                <p className="text-muted" style={{ marginTop: 4 }}>
-                  Solo si deseas que tramitemos el cambio o te avisemos antes del próximo vencimiento.
+            {!isAuthenticated && !captureEnabled ? (
+              <div className="card stack-md" role="status" aria-live="polite">
+                <div>
+                  <span className="section-eyebrow">Captación cerrada · Modo demostración seguro</span>
+                  <h3>Envío de datos personales desactivado en este entorno</h3>
+                  <p className="text-secondary" style={{ marginTop: 6, fontSize: '0.88rem' }}>
+                    Este entorno de revisión no dispone todavía de infraestructura de producción completa (PostgreSQL
+                    durable, identidad OIDC, copias verificadas y datos legales definitivos). Por seguridad, el alta
+                    pública de leads está bloqueada (HTTP 503) para no almacenar datos personales en entornos efímeros.
+                  </p>
+                </div>
+                {readiness?.reasons && readiness.reasons.length > 0 && (
+                  <div className="card-stone stack-xs" style={{ fontSize: '0.8rem' }}>
+                    <strong>Requisitos pendientes antes de habilitar captación real:</strong>
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                      {readiness.reasons.map((r, i) => (
+                        <li key={`aud-readiness-reason-${i}`}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-muted" style={{ fontSize: '0.82rem', margin: 0 }}>
+                  Puedes seguir usando libremente el comparador anónimo, los ejemplos sintéticos, el QR CNMC local,
+                  el CSV Datadis local y la propuesta PDF imprimible sin enviar ningún dato personal.
                 </p>
               </div>
-              <div className="field-grid">
-                <div className="field">
-                  <label htmlFor="aud-client-name">Nombre o empresa *</label>
-                  <input
-                    id="aud-client-name"
-                    className="input"
-                    value={clientName}
-                    onChange={(e) => setClientName(e.target.value)}
-                    placeholder="Ej. Laura García / Café Sol SL"
-                  />
+            ) : (
+              <form className="card stack-md" onSubmit={handleSaveExpediente}>
+                <div>
+                  <span className="section-eyebrow">Paso opcional · Tramitación o Guardián</span>
+                  <h3>Guardar y derivar solicitud de estudio</h3>
+                  <p className="text-muted" style={{ marginTop: 4 }}>
+                    Solo enviamos los datos mínimos de contacto (sin CUPS ni notas libres en alta pública).
+                  </p>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="aud-client-name">Nombre o empresa *</label>
+                    <input
+                      id="aud-client-name"
+                      className="input"
+                      value={clientName}
+                      onChange={(e) => setClientName(e.target.value)}
+                      placeholder="Ej. Laura García / Café Sol SL"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="aud-client-phone">Teléfono / WhatsApp *</label>
+                    <input
+                      id="aud-client-phone"
+                      className="input"
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                      placeholder="Ej. 600 123 456"
+                    />
+                  </div>
                 </div>
                 <div className="field">
-                  <label htmlFor="aud-client-phone">Teléfono / WhatsApp *</label>
+                  <label htmlFor="aud-client-email">Email (opcional, para enviarte informe PDF)</label>
                   <input
-                    id="aud-client-phone"
+                    id="aud-client-email"
+                    type="email"
                     className="input"
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
-                    placeholder="Ej. 600 123 456"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="cliente@dominio.es"
                   />
                 </div>
-              </div>
-              <div className="field">
-                <label htmlFor="aud-client-email">Email (opcional, para enviarte informe PDF)</label>
-                <input
-                  id="aud-client-email"
-                  type="email"
-                  className="input"
-                  value={contactEmail}
-                  onChange={(e) => setContactEmail(e.target.value)}
-                  placeholder="cliente@dominio.es"
-                />
-              </div>
 
-              <div className="stack-sm">
-                <label className="checkbox-line">
-                  <input type="checkbox" checked={rgpdAudit} onChange={(e) => setRgpdAudit(e.target.checked)} />
-                  <span>Acepto el tratamiento de estos datos únicamente para gestionar el estudio solicitado (RGPD).</span>
-                </label>
-                <label className="checkbox-line">
-                  <input type="checkbox" checked={rgpdGuardian} onChange={(e) => setRgpdGuardian(e.target.checked)} />
-                  <span>Guardián de renovaciones: avisadme 45 días antes del vencimiento si aparece una tarifa mejor.</span>
-                </label>
-                <label className="checkbox-line">
-                  <input type="checkbox" checked={rgpdComms} onChange={(e) => setRgpdComms(e.target.checked)} />
-                  <span>Acepto recibir alertas informativas por email o WhatsApp (revocable en 1 clic).</span>
-                </label>
-              </div>
+                <div className="stack-sm">
+                  <label className="checkbox-line">
+                    <input type="checkbox" checked={rgpdAudit} onChange={(e) => setRgpdAudit(e.target.checked)} />
+                    <span>
+                      Acepto el tratamiento de estos datos únicamente para gestionar el estudio solicitado (RGPD ·{' '}
+                      {activePolicyVersion}).
+                    </span>
+                  </label>
+                  <label className="checkbox-line">
+                    <input type="checkbox" checked={rgpdGuardian} onChange={(e) => setRgpdGuardian(e.target.checked)} />
+                    <span>Guardián de renovaciones: avisadme 45 días antes del vencimiento si aparece una tarifa mejor.</span>
+                  </label>
+                  <label className="checkbox-line">
+                    <input type="checkbox" checked={rgpdComms} onChange={(e) => setRgpdComms(e.target.checked)} />
+                    <span>Acepto recibir alertas informativas por email o WhatsApp (revocable en 1 clic).</span>
+                  </label>
+                </div>
 
-              <button id="aud-save-expediente" type="submit" className="btn btn-primary" disabled={savingExp || !rgpdAudit}>
-                <CheckCircle2 size={17} />
-                {savingExp ? 'Registrando...' : 'Enviar solicitud con consentimiento RGPD'}
-              </button>
-            </form>
+                <button id="aud-save-expediente" type="submit" className="btn btn-primary" disabled={savingExp || !rgpdAudit}>
+                  <CheckCircle2 size={17} />
+                  {savingExp ? 'Registrando...' : 'Enviar solicitud con consentimiento RGPD'}
+                </button>
+              </form>
+            )}
 
             <div className="card-stone stack-md" style={{ justifyContent: 'space-between' }}>
               <div className="stack-md">

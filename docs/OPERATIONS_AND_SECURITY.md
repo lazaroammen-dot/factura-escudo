@@ -36,5 +36,5 @@
 1. **Base de datos persistente:** Aprobar y provisionar PostgreSQL gestionado (`DATABASE_URL`) y migrar `server/db.js` al pool `pg` usando las mismas migraciones versionadas.
 2. **Proveedor de identidad real:** Configurar `FE_AUTH_SECRET` (>=32 bytes aleatorios) y `FE_AUTH_USERS_JSON` (o conectar OIDC/Better Auth/Clerk) en las variables de entorno de Vercel, rotando credenciales por usuario.
 3. **Datos legales reales:** Sustituir en `src/config/brand.ts` los marcadores `[Pendiente de aprobación]` con Razón Social, NIF, domicilio social, email RGPD y número comercial real aprobados por el titular.
-4. **Catálogo comercial verificado:** Revisar fechas `validUntil` en `src/data/catalog.v1.json` y sustituir presupuestos B2B pendientes (`presupuesto_pendiente`) solo cuando existan ofertas firmadas.
-5. **Revisión y merge:** Tras revisar esta rama (`audit/security-reliability`) y su preview de Vercel, aprobar explícitamente el merge a `main` y el despliegue a producción.
+4. **Catálogo comercial verificado:** Revisar fechas `validUntil` en `src/data/publicCatalog.v1.json` y sustituir presupuestos B2B pendientes (`presupuesto_pendiente`) solo en panel privado cuando existan ofertas firmadas. Consulta también `docs/OIDC_AND_POSTGRES_SETUP.md`.
+5. **Revisión y merge:** Tras revisar la rama aislada y su preview de Vercel, aprobar explícitamente el merge a `main` y el despliegue a producción.

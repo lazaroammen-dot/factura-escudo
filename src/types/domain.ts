@@ -53,7 +53,7 @@ export interface ElectricityTariff extends TariffCatalogMeta {
   crossDiscountTelecoEurMonth?: number; // Dto. si contrata teleco del mismo grupo
   crossBundleProviderId?: string;
   isReferenceNoCommission: boolean;
-  estimatedChannelCommissionEur?: number; // Solo privado en Partner/Admin (nunca en catálogo público)
+  estimatedChannelCommissionEur?: number; // Solo privado en Partner/Admin (nunca en catálogo público ni bundle)
   clawbackMonths?: number;
   notes: string;
   score: number; // Nota multicriterio 0-10
@@ -196,7 +196,7 @@ export interface AuditInput {
   orphanLinesCount?: number;
   orphanLineMonthlyEur?: number;
   b2bTelecomProfile?: B2BTelecomRequirements;
-  // Factura total (puede ser null si falta confirmar tras extracción)
+  // Factura total
   currentTotalEurPeriod: number;
 }
 
@@ -447,17 +447,45 @@ export interface AuthUser {
   tenantId: string;
 }
 
+export interface ReadinessGates {
+  databaseConnected: boolean;
+  databaseMigrated: boolean;
+  databaseDurable: boolean;
+  authConfigured: boolean;
+  oidcConfigured: boolean;
+  legalApproved: boolean;
+  backupsEnabled: boolean;
+}
+
+export interface ReadinessState {
+  mode: 'production_ready' | 'demo_closed';
+  productionReady: boolean;
+  captureEnabled: boolean;
+  pdfUploadEnabled: boolean;
+  activeConsentPolicyVersion: string;
+  gates: ReadinessGates;
+  reasons: string[];
+}
+
 export interface AuthSessionResponse {
   authenticated: boolean;
   authConfigured: boolean;
+  oidcConfigured?: boolean;
+  localLoginConfigured?: boolean;
+  authMethod?: string;
+  mfaVerified?: boolean;
   csrfToken?: string;
   user?: AuthUser;
   persistence?: {
     adapter: string;
+    durable?: boolean;
     ephemeral: boolean;
+    connected?: boolean;
+    migrated?: boolean;
     productionReady: boolean;
-    migrationsVersion: string;
+    migrationsVersion: string | null;
   };
+  readiness?: ReadinessState;
 }
 
 export interface PublicLeadPayload {
@@ -467,17 +495,13 @@ export interface PublicLeadPayload {
   contactEmail?: string;
   postalCode: string;
   supplyType: Vertical;
-  cupsOrLine?: string;
-  currentProvider?: string;
-  targetProvider?: string;
-  targetTariffName?: string;
   rgpdAuditConsent: boolean;
   rgpdGuardianConsent: boolean;
   rgpdCommsConsent: boolean;
   consentPolicyVersion: string;
+  consentConfirmedAt?: string;
   sourceChannel: 'web_auditor' | 'comparador' | 'b2b_portal';
   collaboratorCode?: string;
-  notes?: string;
 }
 
 export interface PublicLeadResponse {
@@ -539,7 +563,8 @@ export interface ComparatorPreset {
 export type PriceVerificationStatus =
   | 'verificado_publico'
   | 'presupuesto_pendiente'
-  | 'ejemplo_sintetico';
+  | 'ejemplo_sintetico'
+  | 'presupuesto_privado_local';
 
 export type TaxPriceBasis = 'sin_impuestos' | 'iva_21_incluido';
 
@@ -547,6 +572,12 @@ export type EnterpriseTelecomCategory =
   | 'conectividad_movil'
   | 'centralita_voip_ia'
   | 'paquete_integral';
+
+export type AiBillingUnit =
+  | 'minutos_mes'
+  | 'conversaciones_dia'
+  | 'no_aplica'
+  | 'desconocido';
 
 export interface EnterpriseTelecomFeatures {
   portabilityIncluded: boolean;
@@ -585,8 +616,13 @@ export interface EnterpriseTelecomOption {
   extraSiteFiberEurMonth: number | null;
   setupFeePerSiteEur: number | null;
   includedMobileLines: number;
+  maxMobileLinesPerSite?: number | null;
+  includedMobileDataGbPerLine?: number | null;
+  includedVoiceMinutesPerLine?: number | 'ilimitadas' | null;
   mobileDataLabel: string;
   extraMobileLineEurMonth: number | null;
+  contractEligibility?: 'empresa_autonomo' | 'residencial_sin_sla' | 'desconocido';
+  roamingZone?: 'EEE_UE' | 'EEE_UE_sin_Suiza' | 'segun_pliego' | 'desconocido';
   billingModel: 'por_cuenta' | 'por_usuario' | 'por_sede' | 'bajo_presupuesto';
   minExtensions: number;
   includedExtensions: number;
@@ -596,11 +632,15 @@ export interface EnterpriseTelecomOption {
   includedGeographicNumbers: number;
   extraGeographicNumberEurMonth: number | null;
   includedOutboundMinutesLabel: string;
-  recordingAddonEurMonth: number;
-  aiReceptionAddonEurMonth: number;
-  includedAiMinutesMonth: number;
+  recordingAddonEurMonth: number | null;
+  aiReceptionAddonEurMonth: number | null;
+  aiReceptionMonthlyNoCommitmentEur?: number | null;
+  aiBillingUnit?: AiBillingUnit;
+  includedAiMinutesMonth: number | null;
   extraAiMinuteEur: number | null;
-  crmAddonPerUserEurMonth: number;
+  includedAiConversationsPerDay?: number | null;
+  extraAiConversationEur?: number | null;
+  crmAddonPerUserEurMonth: number | null;
   features: EnterpriseTelecomFeatures;
   exclusions: string[];
   notes: string;
@@ -618,6 +658,7 @@ export interface B2BTelecomRequirements {
   mobileLinesCount: number;
   minMobileGb: number;
   needsFixedIpOrBackup: boolean;
+  requireBusinessSlaContract?: boolean;
   needsCentralitaVoip: boolean;
   extensionsCount: number;
   geographicNumbersCount: number;
@@ -626,10 +667,12 @@ export interface B2BTelecomRequirements {
   needsCallRecording: boolean;
   needsAiReception: boolean;
   estimatedAiMinutesMonth: number;
+  estimatedAiConversationsPerDay?: number;
   needsTranscriptionSummary: boolean;
   needsCrmAndTickets: boolean;
   needsCallLogExport: boolean;
   noPermanenceOnly: boolean;
+  billingPeriodMode?: 'anual' | 'mensual';
   includePendingQuotes: boolean;
   includeSyntheticExamples: boolean;
   currentMonthlySpendWithTaxEur?: number;
@@ -642,8 +685,10 @@ export interface EnterpriseTelecomEvaluation {
   isCompositeStack: boolean;
   components: EnterpriseTelecomOption[];
   verificationStatus: PriceVerificationStatus;
+  comparisonPrecision: 'exacto_verificado' | 'estimacion_orientativa' | 'parcial_o_pendiente';
   canComputeExactCost: boolean;
   pendingQuoteReasons: string[];
+  eligibilityWarnings: string[];
   meetsAllRequirements: boolean;
   missingCapabilities: string[];
   permanenceMonths: number;
@@ -658,6 +703,8 @@ export interface EnterpriseTelecomEvaluation {
   monthlyTaxEur: number | null;
   totalMonthlyWithTaxEur: number | null;
   year1TotalWithTaxEur: number | null;
+  year2TotalWithTaxEur: number | null;
+  tco24MonthsWithTaxEur: number | null;
   effectiveMonthlyYear1WithTaxEur: number | null;
   annualSavingWithTaxEur: number | null;
   exclusions: string[];
@@ -665,4 +712,57 @@ export interface EnterpriseTelecomEvaluation {
   estimatedChannelCommissionEur: number;
   clawbackMonths: number;
   isReferenceNoCommission: boolean;
+}
+
+export interface PrepaidRolloverMonthInput {
+  monthLabel?: string;
+  topUpEur: number;
+  usageEur: number;
+  outOfBundleEur?: number;
+  callClassSurchargesEur?: number;
+}
+
+export interface PrepaidRolloverInput {
+  fixedMonthlyNetEur: number;
+  initialBalanceEur?: number;
+  balanceExpiryMonths: number | null; // null = desconocido, 0 = sin arrastre, >=1 = meses de vigencia
+  minTopUpEur: number | null; // null = desconocido
+  outOfBundleRatesKnown?: boolean;
+  callClassRatesKnown?: boolean;
+  months: PrepaidRolloverMonthInput[];
+}
+
+export interface PrepaidRolloverMonthResult {
+  monthIndex: number;
+  monthLabel: string;
+  openingBalanceEur: number;
+  topUpEur: number;
+  usageFromBalanceEur: number;
+  directOverageEur: number;
+  expiredBalanceEur: number;
+  closingBalanceEur: number;
+  cashOutflowEur: number;
+  serviceCostEur: number;
+  warnings: string[];
+}
+
+export interface PrepaidRolloverResult {
+  valid: boolean;
+  errors: string[];
+  isPartialComparison: boolean;
+  conclusiveSavingAllowed: boolean;
+  unknownTerms: string[];
+  warnings: string[];
+  months: PrepaidRolloverMonthResult[];
+  totalFixedFeeEur: number;
+  totalTopUpsEur: number;
+  totalUsageEur: number;
+  totalDirectOverageEur: number;
+  totalCashOutflowEur: number;
+  totalServiceCostEur: number;
+  totalExpiredBalanceEur: number;
+  closingBalanceEur: number;
+  averageMonthlyCashOutflowEur: number;
+  averageMonthlyServiceCostEur: number;
+  invariantBalanced: boolean;
 }

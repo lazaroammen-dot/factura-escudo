@@ -312,6 +312,27 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
       />
 
+      {session && session.readiness && !session.readiness.captureEnabled && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print"
+          style={{
+            background: '#fefce8',
+            borderBottom: '1px solid #fde047',
+            padding: '7px 16px',
+            fontSize: '0.82rem',
+            color: '#713f12',
+          }}
+        >
+          <div className="container row-between" style={{ gap: 10 }}>
+            <span>
+              <strong>Modo demostración seguro (captación cerrada):</strong> comparador anónimo, QR CNMC local, CSV Datadis local y simuladores activos sin envío de datos personales ni PDFs reales al servidor.
+            </span>
+          </div>
+        </div>
+      )}
+
       <main className="main-content">
         <Suspense
           fallback={
@@ -343,6 +364,7 @@ export const App: React.FC = () => {
               whatsappNumber={settings.whatsappNumber}
               activeRefCode={activeRefCode}
               isAuthenticated={isAuthenticated}
+              readiness={session?.readiness || null}
               initialSampleId={pendingSampleId}
               initialStudyInput={pendingStudyInput}
               onConsumeInitialSample={() => setPendingSampleId(null)}
@@ -360,6 +382,7 @@ export const App: React.FC = () => {
               enterpriseTelecom={enterpriseTelecom}
               partnerSplitPercent={settings.partnerSplitPercent}
               activeRefCode={activeRefCode}
+              readiness={session?.readiness || null}
               initialPowerKw={comparatorPreset?.powerKw ?? null}
               initialPreset={comparatorPreset}
               onExpedienteCreated={(exp) => setExpedientes((prev) => [exp, ...prev])}

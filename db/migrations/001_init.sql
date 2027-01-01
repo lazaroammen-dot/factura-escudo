@@ -107,3 +107,23 @@ CREATE TABLE IF NOT EXISTS store_backups (
   snapshot_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_store_backups_tenant ON store_backups(tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+  bucket_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  reset_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+  sid TEXT PRIMARY KEY,
+  revoked_at TEXT NOT NULL,
+  expires_at_sec INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  attempt_key TEXT PRIMARY KEY,
+  fail_count INTEGER NOT NULL DEFAULT 0,
+  locked_until_ms INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+

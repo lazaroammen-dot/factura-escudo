@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { createOidcVerifier, loadOidcConfig } from './oidc.js';
 
 export const SESSION_COOKIE_NAME = 'fe_session';
 export const CSRF_COOKIE_NAME = 'fe_csrf';
@@ -57,14 +58,15 @@ export function parseCookies(cookieHeader) {
 }
 
 /**
- * Carga configuración de autenticación desde entorno o inyección explícita (tests).
- * MODO SEGURO CERRADO (FAIL-CLOSED): si faltan secreto o usuarios configurados,
- * authConfigured = false y toda ruta privada devuelve 401 sin excepciones.
+ * Carga configuración de identidad (OIDC gestionado y/o usuarios locales de prueba scrypt).
+ * MODO SEGURO CERRADO (FAIL-CLOSED): sin secreto de sesión >= 24 chars + proveedor OIDC
+ * o lista explícita de usuarios, `configured = false` y toda ruta privada devuelve 401.
  */
 export function loadAuthConfig(override = null) {
-  const secret = override?.secret ?? process.env.FE_AUTH_SECRET ?? '';
-  let users = override?.users ?? null;
+  const secret = String(override?.secret ?? process.env.FE_AUTH_SECRET ?? '');
+  const oidc = loadOidcConfig(override?.oidc || null);
 
+  let users = override?.users ?? null;
   if (!users && process.env.FE_AUTH_USERS_JSON) {
     try {
       const parsed = JSON.parse(process.env.FE_AUTH_USERS_JSON);
@@ -86,25 +88,39 @@ export function loadAuthConfig(override = null) {
       )
     : [];
 
-  const configured = typeof secret === 'string' && secret.length >= 24 && validUsers.length > 0;
+  const hasValidSecret = secret.length >= 24;
+  const oidcConfigured = hasValidSecret && oidc.configured;
+  const localUsersConfigured = hasValidSecret && validUsers.length > 0;
+  const configured = oidcConfigured || localUsersConfigured;
+
   return {
     configured,
+    oidcConfigured,
+    localUsersConfigured,
     secret: configured ? secret : '',
-    users: configured ? validUsers : [],
+    users: localUsersConfigured ? validUsers : [],
+    oidc: oidcConfigured ? oidc : { ...oidc, configured: false },
   };
 }
 
-export function createSessionToken(user, secret, ttlSeconds = SESSION_TTL_SECONDS) {
+export function createSessionToken(
+  user,
+  secret,
+  options = {}
+) {
+  const ttlSeconds = Number(options.ttlSeconds || SESSION_TTL_SECONDS);
   const nowSec = Math.floor(Date.now() / 1000);
   const csrf = crypto.randomBytes(16).toString('hex');
   const payload = {
-    v: 1,
+    v: 2,
     sid: crypto.randomUUID(),
     uid: user.id,
     email: user.email,
     name: user.name || user.email,
     role: user.role,
     tenantId: user.tenantId,
+    authMethod: options.authMethod || 'local_scrypt',
+    mfaVerified: Boolean(options.mfaVerified),
     csrf,
     iat: nowSec,
     exp: nowSec + ttlSeconds,
@@ -130,10 +146,20 @@ export function verifySessionToken(token, secret) {
   try {
     const payload = JSON.parse(base64UrlDecode(payloadB64));
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!payload || payload.v !== 1 || typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    if (
+      !payload ||
+      (payload.v !== 1 && payload.v !== 2) ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= nowSec
+    ) {
       return null;
     }
-    if (!['client', 'partner', 'admin'].includes(payload.role) || !payload.uid || !payload.tenantId) {
+    if (
+      !['client', 'partner', 'admin'].includes(payload.role) ||
+      !payload.uid ||
+      !payload.tenantId ||
+      !payload.sid
+    ) {
       return null;
     }
     return payload;
@@ -142,38 +168,55 @@ export function verifySessionToken(token, secret) {
   }
 }
 
-export function createAuthMiddleware(authConfig, repo) {
-  function extractAuthContext(req) {
+export function createAuthMiddleware(authConfig, repo, fetchImpl = globalThis.fetch) {
+  const oidcVerifier = authConfig.oidcConfigured
+    ? createOidcVerifier(authConfig.oidc, fetchImpl)
+    : null;
+
+  async function extractAuthContext(req) {
     if (!authConfig.configured) return null;
+
+    let session = null;
+    let viaCookie = false;
 
     const authHeader = req.headers.authorization;
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
-      const session = verifySessionToken(token, authConfig.secret);
-      if (session) {
-        return { session, viaCookie: false };
+      session = verifySessionToken(token, authConfig.secret);
+      viaCookie = false;
+    } else {
+      const cookies = parseCookies(req.headers.cookie);
+      const cookieToken = cookies[SESSION_COOKIE_NAME];
+      if (cookieToken) {
+        session = verifySessionToken(cookieToken, authConfig.secret);
+        viaCookie = true;
       }
+    }
+
+    if (!session) return null;
+
+    // Verificación obligatoria en servidor de sesiones revocadas (fail-closed)
+    try {
+      const revoked = await repo.isSessionRevoked(session.sid);
+      if (revoked) return null;
+    } catch {
       return null;
     }
 
-    const cookies = parseCookies(req.headers.cookie);
-    const cookieToken = cookies[SESSION_COOKIE_NAME];
-    if (cookieToken) {
-      const session = verifySessionToken(cookieToken, authConfig.secret);
-      if (session) {
-        return { session, viaCookie: true };
-      }
-    }
-    return null;
+    return { session, viaCookie };
   }
 
-  function attachSession(req, _res, next) {
-    const ctx = extractAuthContext(req);
+  async function attachSession(req, _res, next) {
+    const ctx = await extractAuthContext(req);
     req.auth = ctx
       ? {
           authenticated: true,
           viaCookie: ctx.viaCookie,
+          sid: ctx.session.sid,
+          exp: ctx.session.exp,
           csrfToken: ctx.session.csrf,
+          authMethod: ctx.session.authMethod || 'local_scrypt',
+          mfaVerified: Boolean(ctx.session.mfaVerified),
           user: {
             id: ctx.session.uid,
             email: ctx.session.email,
@@ -185,24 +228,30 @@ export function createAuthMiddleware(authConfig, repo) {
       : {
           authenticated: false,
           viaCookie: false,
+          sid: null,
+          exp: null,
           csrfToken: null,
+          authMethod: null,
+          mfaVerified: false,
           user: null,
         };
     next();
   }
 
-  function requireAuth(req, res, next) {
+  async function requireAuth(req, res, next) {
     if (!authConfig.configured || !req.auth?.authenticated || !req.auth.user) {
-      repo.appendAuditLog({
-        tenantId: 'security',
-        actorId: 'anonymous',
-        actorRole: 'anonymous',
-        action: `${req.method} ${req.path}`,
-        resourceType: 'auth_gate',
-        outcome: 'denied',
-        requestId: req.requestId,
-        meta: { reason: authConfig.configured ? 'unauthenticated' : 'auth_not_configured' },
-      });
+      await repo
+        .appendAuditLog({
+          tenantId: 'security',
+          actorId: 'anonymous',
+          actorRole: 'anonymous',
+          action: `${req.method} ${req.path}`,
+          resourceType: 'auth_gate',
+          outcome: 'denied',
+          requestId: req.requestId,
+          meta: { reason: authConfig.configured ? 'unauthenticated' : 'auth_not_configured' },
+        })
+        .catch(() => {});
       res.status(401).json({ error: 'Autenticación requerida' });
       return;
     }
@@ -215,16 +264,18 @@ export function createAuthMiddleware(authConfig, repo) {
       const csrfValid =
         okLen && crypto.timingSafeEqual(Buffer.from(headerCsrf, 'utf8'), Buffer.from(expectedCsrf, 'utf8'));
       if (!csrfValid) {
-        repo.appendAuditLog({
-          tenantId: req.auth.user.tenantId,
-          actorId: req.auth.user.id,
-          actorRole: req.auth.user.role,
-          action: `${req.method} ${req.path}`,
-          resourceType: 'csrf_gate',
-          outcome: 'denied',
-          requestId: req.requestId,
-          meta: { reason: 'invalid_csrf_token' },
-        });
+        await repo
+          .appendAuditLog({
+            tenantId: req.auth.user.tenantId,
+            actorId: req.auth.user.id,
+            actorRole: req.auth.user.role,
+            action: `${req.method} ${req.path}`,
+            resourceType: 'csrf_gate',
+            outcome: 'denied',
+            requestId: req.requestId,
+            meta: { reason: 'invalid_csrf_token' },
+          })
+          .catch(() => {});
         res.status(403).json({ error: 'Token CSRF inválido o ausente' });
         return;
       }
@@ -234,22 +285,24 @@ export function createAuthMiddleware(authConfig, repo) {
   }
 
   function requireRoles(allowedRoles) {
-    return (req, res, next) => {
+    return async (req, res, next) => {
       if (!req.auth?.authenticated || !req.auth.user) {
         res.status(401).json({ error: 'Autenticación requerida' });
         return;
       }
       if (!allowedRoles.includes(req.auth.user.role)) {
-        repo.appendAuditLog({
-          tenantId: req.auth.user.tenantId,
-          actorId: req.auth.user.id,
-          actorRole: req.auth.user.role,
-          action: `${req.method} ${req.path}`,
-          resourceType: 'rbac_gate',
-          outcome: 'denied',
-          requestId: req.requestId,
-          meta: { requiredRoles: allowedRoles },
-        });
+        await repo
+          .appendAuditLog({
+            tenantId: req.auth.user.tenantId,
+            actorId: req.auth.user.id,
+            actorRole: req.auth.user.role,
+            action: `${req.method} ${req.path}`,
+            resourceType: 'rbac_gate',
+            outcome: 'denied',
+            requestId: req.requestId,
+            meta: { requiredRoles: allowedRoles },
+          })
+          .catch(() => {});
         res.status(403).json({ error: 'Permisos insuficientes para esta operación' });
         return;
       }
@@ -284,6 +337,7 @@ export function createAuthMiddleware(authConfig, repo) {
   }
 
   return {
+    oidcVerifier,
     attachSession,
     requireAuth,
     requireRoles,

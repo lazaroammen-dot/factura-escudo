@@ -45,12 +45,14 @@ interface JournalRow {
 
 export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
   invoices,
+  partnerSplitPercent = 70,
   activeRefCode,
   session,
   onAuthenticated,
   onAdded,
   onUpdated,
   onDeleted,
+  onExpedienteCreated,
   onNotify,
 }) => {
   const batchFileRef = useRef<HTMLInputElement>(null);
@@ -480,7 +482,7 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const receipt = await api.createPublicLead(
+      const created = await api.createExpediente(
         {
           clientName: companyContactName.trim(),
           clientType: 'empresa',
@@ -491,17 +493,23 @@ export const B2BAccountingView: React.FC<B2BAccountingViewProps> = ({
           currentProvider: primary.provider,
           targetProvider: 'Estudio multi-sede',
           targetTariffName: `Revisión cartera (${targetList.length} registro/s)`,
+          estimatedAnnualSavingEur: 0,
+          status: 'lead',
+          grossCommissionEur: 0,
+          partnerSplitPercent,
+          clawbackMonths: 0,
           rgpdAuditConsent: leadConsentAudit,
           rgpdGuardianConsent: leadConsentGuardian,
           rgpdCommsConsent: leadConsentComms,
-          consentPolicyVersion: BRAND_CONFIG.consentPolicyVersion,
+          consentPolicyVersion: session?.readiness?.activeConsentPolicyVersion || BRAND_CONFIG.consentPolicyVersion,
           sourceChannel: 'b2b_portal',
           collaboratorCode: activeRefCode || undefined,
           notes: `Solicitud desde Pre-Contabilización B2B (${targetList.map((r) => r.siteName).slice(0, 3).join(', ')}).`,
         },
         idemKey
       );
-      onNotify(`Solicitud multi-sede registrada (${receipt.leadId}).`);
+      onExpedienteCreated?.(created);
+      onNotify(`Expediente multi-sede registrado (${created.id}).`);
       setCompanyContactName('');
       setCompanyPhone('');
       setLeadConsentAudit(false);

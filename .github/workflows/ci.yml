@@ -1,4 +1,4 @@
-name: CI — Build, Tests & Security Checks
+name: CI — Build, Tests (incl. PostgreSQL) & Security Checks
 
 on:
   push:
@@ -8,6 +8,20 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fe_ci
+          POSTGRES_PASSWORD: fe_ci_password
+          POSTGRES_DB: factura_escudo_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,7 +43,20 @@ jobs:
       - name: TypeScript typecheck and production build
         run: bun run build
 
-      - name: Run unit and adversarial security/API tests
+      - name: Verify zero private commission values leak into public catalog or client bundle
+        run: |
+          if grep -q "estimatedChannelCommissionEur" src/data/publicCatalog.v1.json; then
+            echo "ERROR: publicCatalog.v1.json must never contain estimatedChannelCommissionEur"
+            exit 1
+          fi
+          if grep -rn "private-commissions" dist/assets/ >/dev/null 2>&1; then
+            echo "ERROR: private commission fixtures leaked into client bundle"
+            exit 1
+          fi
+
+      - name: Run full unit, OIDC, B2B telecom, prepaid & real PostgreSQL integration tests
+        env:
+          TEST_DATABASE_URL: postgres://fe_ci:fe_ci_password@127.0.0.1:5432/factura_escudo_ci
         run: bun test
 
       - name: Verify runtime data files are not tracked in git

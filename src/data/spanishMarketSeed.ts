@@ -1,4 +1,4 @@
-import catalogJson from './catalog.v1.json';
+import catalogJson from './publicCatalog.v1.json';
 import {
   AnyTariff,
   ElectricityTariff,

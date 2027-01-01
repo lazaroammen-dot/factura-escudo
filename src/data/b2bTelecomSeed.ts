@@ -1,8 +1,8 @@
-import catalogJson from './catalog.v1.json';
+import catalogJson from './publicCatalog.v1.json';
 import { EnterpriseTelecomOption, SampleInvoice } from '../types/domain';
 
 /**
- * Catálogo inicial de Telecomunicaciones Empresariales (fuente única catalog.v1.json).
+ * Catálogo público inicial de Telecomunicaciones Empresariales (publicCatalog.v1.json, sin comisiones).
  * - 'verificado_publico': precios consultados en web oficial con enlace y fecha.
  * - 'presupuesto_pendiente': soluciones bajo proyecto sin tarifa pública cerrada (valores en null).
  * - 'ejemplo_sintetico': plantilla genérica editable por el Partner (sin marca real atribuida).

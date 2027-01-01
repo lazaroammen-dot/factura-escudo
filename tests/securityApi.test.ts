@@ -72,7 +72,7 @@ function parseCookies(setCookies: string[]): Record<string, string> {
   return out;
 }
 
-describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Persistence', () => {
+describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Demo 503 & Persistence', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fe-sec-test-'));
   let serverAuth: http.Server;
   let baseUrlAuth = '';
@@ -137,11 +137,12 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
 
   beforeAll(async () => {
     const authApp = await createApp({
+      databaseUrl: '',
       dbPath: path.join(tmpDir, 'auth.sqlite'),
       skipStatic: true,
+      allowPdfInTest: true,
       leadMaxRequests: 3,
       authConfig: {
-        configured: true,
         secret: 'test-only-super-secret-signing-key-32bytes-minimum',
         users,
       },
@@ -151,10 +152,11 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     baseUrlAuth = `http://127.0.0.1:${addr1.port}`;
 
     const closedApp = await createApp({
-      dbPath: path.join(tmpDir, 'closed.sqlite'),
+      databaseUrl: '',
+      dbPath: ':memory:',
       skipStatic: true,
       disableRateLimit: true,
-      authConfig: { configured: false, secret: '', users: [] },
+      authConfig: { secret: '', users: [] },
     });
     serverClosed = closedApp.app.listen(0);
     const addr2 = serverClosed.address() as { port: number };
@@ -167,16 +169,40 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('Fail-closed mode (no identity configured) blocks login with 503 and all private endpoints with 401', async () => {
+  test('Fail-closed demo mode blocks login (503), private endpoints (401), public leads (503) and PDF uploads (503)', async () => {
     const sess = await reqJson(baseUrlClosed, 'GET', '/api/auth/session');
     expect(sess.status).toBe(200);
     expect(sess.body.authenticated).toBe(false);
     expect(sess.body.authConfigured).toBe(false);
+    expect(sess.body.readiness.productionReady).toBe(false);
+    expect(sess.body.readiness.captureEnabled).toBe(false);
+    expect(sess.body.readiness.pdfUploadEnabled).toBe(false);
 
     const login = await reqJson(baseUrlClosed, 'POST', '/api/auth/login', {
       body: { email: 'admina@test.local', password: 'x' },
     });
     expect(login.status).toBe(503);
+
+    // Captación pública bloqueada con 503 ANTES de procesar PII
+    const demoLead = await reqJson(baseUrlClosed, 'POST', '/api/public/leads', {
+      body: {
+        clientName: 'Visitante Demo',
+        contactPhone: '600111222',
+        postalCode: '28010',
+        supplyType: 'luz_20td',
+        rgpdAuditConsent: true,
+        consentPolicyVersion: '2027-01-v1',
+      },
+    });
+    expect(demoLead.status).toBe(503);
+    expect(demoLead.body.code).toBe('CAPTURE_CLOSED_DEMO_MODE');
+
+    // Subida de PDF bloqueada con 503 ANTES de aceptar el archivo
+    const pdfForm = new FormData();
+    pdfForm.append('file', new Blob(['%PDF-1.4 demo'], { type: 'application/pdf' }), 'real.pdf');
+    const demoPdf = await reqJson(baseUrlClosed, 'POST', '/api/audit/pdf', { body: pdfForm });
+    expect(demoPdf.status).toBe(503);
+    expect(demoPdf.body.code).toBe('PDF_UPLOAD_DISABLED_DEMO_MODE');
 
     for (const route of [
       '/api/expedientes',
@@ -240,56 +266,19 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     }
   });
 
-  test('Public lead endpoint requires explicit RGPD consent, enforces idempotency and rate limit, and returns minimal receipt', async () => {
-    // Sin consentimiento -> 400
-    const noConsent = await reqJson(baseUrlAuth, 'POST', '/api/public/leads', {
+  test('SQLite fixture server keeps public leads closed (503) even when auth is configured', async () => {
+    const res = await reqJson(baseUrlAuth, 'POST', '/api/public/leads', {
       body: {
-        clientName: 'Visitante Prueba',
-        clientType: 'hogar',
+        clientName: 'Visitante SQLite',
         contactPhone: '600111222',
         postalCode: '28010',
         supplyType: 'luz_20td',
-        rgpdAuditConsent: false,
-        consentPolicyVersion: '2027-01-v2',
+        rgpdAuditConsent: true,
+        consentPolicyVersion: '2027-01-v1',
       },
     });
-    expect(noConsent.status).toBe(400);
-
-    // Con consentimiento e idempotency-key -> 201 y respuesta mínima
-    const validPayload = {
-      clientName: 'Visitante Consintiente',
-      clientType: 'hogar',
-      contactPhone: '600111222',
-      postalCode: '28010',
-      supplyType: 'luz_20td',
-      rgpdAuditConsent: true,
-      rgpdGuardianConsent: false,
-      rgpdCommsConsent: false,
-      consentPolicyVersion: '2027-01-v2',
-      sourceChannel: 'comparador',
-    };
-
-    const first = await reqJson(baseUrlAuth, 'POST', '/api/public/leads', {
-      headers: { 'Idempotency-Key': 'idem-lead-001' },
-      body: validPayload,
-    });
-    expect(first.status).toBe(201);
-    expect(first.body.leadId).toMatch(/^LEAD-/);
-    expect(first.body.status).toBe('received');
-    expect(first.body.grossCommissionEur).toBeUndefined();
-    expect(first.body.contactPhone).toBeUndefined();
-
-    // Repetición idempotente -> mismo leadId
-    const second = await reqJson(baseUrlAuth, 'POST', '/api/public/leads', {
-      headers: { 'Idempotency-Key': 'idem-lead-001' },
-      body: validPayload,
-    });
-    expect(second.status).toBe(201);
-    expect(second.body.leadId).toBe(first.body.leadId);
-
-    // Rate limit (leadMaxRequests = 3 -> la 4ª petición devuelve 429)
-    const third = await reqJson(baseUrlAuth, 'POST', '/api/public/leads', { body: validPayload });
-    expect(third.status).toBe(429);
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('CAPTURE_CLOSED_DEMO_MODE');
   });
 
   test('PDF endpoint rejects non-QR images (422 NO_OCR_AVAILABLE) and fake PDF magic bytes (400)', async () => {
@@ -365,15 +354,46 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     expect(partnerTariffsA.status).toBe(403);
   });
 
-  test('Partner role cannot touch Admin routes; Admin restore validates tenant/schema and creates automatic pre-backup', async () => {
+  test('Partner private commissions never leak to public catalog; Partner cannot touch Admin routes; Admin restore is tenant-isolated', async () => {
     const partnerA = await loginAs('partnera@test.local', 'PassPartnerA!2027');
     const adminA = await loginAs('admina@test.local', 'PassAdminA!2027');
     const adminB = await loginAs('adminb@test.local', 'PassAdminB!2027');
 
-    // Partner A sí puede leer partner/tariffs (incluye comisiones)
+    // Partner A crea una tarifa privada con comisión en su tenant -> visible en /api/partner/tariffs, NUNCA en /api/public/tariffs
+    const createdPriv = await reqJson(baseUrlAuth, 'POST', '/api/tariffs', {
+      cookies: partnerA.cookies,
+      headers: { 'X-CSRF-Token': partnerA.csrf },
+      body: {
+        id: 'priv-luz-test-01',
+        vertical: 'luz_20td',
+        provider: 'Proveedor Privado Sintético',
+        name: 'Tarifa Privada Canal',
+        tariffType: 'Fija 24h',
+        priceP1: 0.12,
+        priceP2: 0.12,
+        priceP3: 0.12,
+        powerP1Year: 35,
+        powerP2Year: 15,
+        permanenceMonths: 0,
+        greenEnergy: true,
+        isReferenceNoCommission: false,
+        isPrivateOffer: true,
+        estimatedChannelCommissionEur: 120,
+        clawbackMonths: 6,
+        notes: 'Privada de prueba',
+        score: 8.5,
+        regionsAvailable: ['PENINSULA'],
+      },
+    });
+    expect(createdPriv.status).toBe(201);
+
     const pt = await reqJson(baseUrlAuth, 'GET', '/api/partner/tariffs', { cookies: partnerA.cookies });
     expect(pt.status).toBe(200);
-    expect(pt.body.some((t: any) => typeof t.estimatedChannelCommissionEur === 'number')).toBe(true);
+    expect(pt.body.some((t: any) => t.id === 'priv-luz-test-01' && t.estimatedChannelCommissionEur === 120)).toBe(true);
+
+    const pubAfter = await reqJson(baseUrlAuth, 'GET', '/api/public/tariffs');
+    expect(pubAfter.body.some((t: any) => t.id === 'priv-luz-test-01')).toBe(false);
+    expect(pubAfter.body.every((t: any) => t.estimatedChannelCommissionEur === undefined)).toBe(true);
 
     // Partner A recibe 403 en rutas exclusivas de admin
     expect(
@@ -452,7 +472,6 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     });
     expect(mismatch.status).toBe(400);
 
-    // Alta válida por cliente intentando forzar 'verificada' -> se guarda como 'borrador'
     const invoicePayload = {
       siteName: 'Sede Norte',
       invoiceNumber: 'F-2027-9001',
@@ -480,7 +499,6 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     expect(created.status).toBe(201);
     expect(created.body.status).toBe('borrador');
 
-    // Duplicado exacto -> 409
     const dup = await reqJson(baseUrlAuth, 'POST', '/api/b2b-invoices', {
       cookies: clientA.cookies,
       headers: { 'X-CSRF-Token': clientA.csrf },
@@ -488,7 +506,6 @@ describe('P0 Security, Auth/RBAC, Multi-Tenant Isolation, CSRF, Rate-Limit & Per
     });
     expect(dup.status).toBe(409);
 
-    // Partner verifica tras revisión humana -> 200 status='verificada'
     const verified = await reqJson(baseUrlAuth, 'PATCH', `/api/b2b-invoices/${created.body.id}`, {
       cookies: partnerA.cookies,
       headers: { 'X-CSRF-Token': partnerA.csrf },
